@@ -445,9 +445,11 @@ function titleQuery(title) {
   return words.slice(0, 6).join(' ');
 }
 
+// Big YouTube markets used for the worldwide trending list.
+const WORLD = ['US', 'IN', 'BR', 'ID', 'MX', 'JP', 'GB', 'DE', 'KR', 'FR', 'PH', 'CA'];
 export async function findOutliers(opts, key, fetchFn = fetch) {
   const mode = opts.mode || 'trending';
-  const region = /^[A-Z]{2}$/.test(opts.region || '') ? opts.region : 'US';
+  const region = opts.region === 'WW' ? 'WW' : /^[A-Z]{2}$/.test(opts.region || '') ? opts.region : 'US'; // WW = worldwide
   const format = ['long', 'short'].includes(opts.format) ? opts.format : 'any';
   const days = PERIODS[opts.period] === undefined ? 30 : PERIODS[opts.period];
   let query = (opts.q || '').trim().slice(0, 120);
@@ -464,14 +466,27 @@ export async function findOutliers(opts, key, fetchFn = fetch) {
     if (!query) query = titleQuery(v.snippet.title) || v.snippet.title;
   }
 
-  if (mode === 'trending') {
+  let trendCountries = null;
+  if (mode === 'trending' && region === 'WW') {
+    // YouTube has no worldwide trending list, so combine the lists of big markets (1 unit each):
+    // videos trending in the most countries come first, then by how high they rank.
+    const params = { part: 'id', chart: 'mostPopular', maxResults: 50 };
+    if (opts.category) params.videoCategoryId = opts.category;
+    const lists = await Promise.all(WORLD.map((rc) => api('videos', { ...params, regionCode: rc }, key, fetchFn).then((d) => (d.items || []).map((i) => i.id)).catch(() => [])));
+    const tally = new Map();
+    lists.forEach((list) => list.forEach((id, pos) => { const t = tally.get(id) || { n: 0, best: 99 }; t.n++; t.best = Math.min(t.best, pos); tally.set(id, t); }));
+    if (!tally.size && opts.category) throw new CheckError('That category has no trending list right now. Try “All”.', 404);
+    ids = [...tally].sort((a, b) => b[1].n - a[1].n || a[1].best - b[1].best).slice(0, 50).map(([id]) => id);
+    trendCountries = Object.fromEntries([...tally].map(([id, t]) => [id, t.n]));
+  } else if (mode === 'trending') {
     const params = { part: 'id', chart: 'mostPopular', regionCode: region, maxResults: 50 };
     if (opts.category) params.videoCategoryId = opts.category;
     const d = await api('videos', params, key, fetchFn);
     ids = (d.items || []).map((i) => i.id);
   } else {
     if (!query) throw new CheckError('Type a topic to search for, for example “budget cameras”.');
-    const params = { part: 'id', type: 'video', q: query, maxResults: 50, regionCode: region, relevanceLanguage: opts.lang || 'en', order: opts.order === 'views' ? 'viewCount' : 'relevance' };
+    const params = { part: 'id', type: 'video', q: query, maxResults: 50, order: opts.order === 'views' ? 'viewCount' : 'relevance' };
+    if (region !== 'WW') Object.assign(params, { regionCode: region, relevanceLanguage: opts.lang || 'en' }); // worldwide: any country, any language
     if (days) params.publishedAfter = new Date(Date.now() - days * DAY).toISOString();
     if (format === 'short') params.videoDuration = 'short'; // under 4 minutes
     if (format === 'long') params.videoDuration = 'medium'; // refined below
@@ -516,6 +531,7 @@ export async function findOutliers(opts, key, fetchFn = fetch) {
       channel: { id: v.snippet.channelId, name: v.snippet.channelTitle, subscribers: subs, avgViews: avg ? Math.round(avg) : null, videos: cCount, avatar: bestThumb(c?.snippet?.thumbnails) },
       score: avg ? Math.round((views / avg) * 10) / 10 : null,
       perSub: subs ? Math.round((views / subs) * 100) / 100 : null,
+      ...(trendCountries ? { countries: trendCountries[v.id] || 1 } : {}),
     };
   });
   if (format === 'long') results = results.filter((r) => r.duration > 180);

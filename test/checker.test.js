@@ -364,3 +364,26 @@ test('thumbnail download: only YouTube images, saved as a file named after the v
     assert.equal(bad.status, 403);
   } finally { globalThis.fetch = real; }
 });
+
+test('worldwide: trending merges big countries, search drops the country filter', async () => {
+  const { findOutliers } = await import('../src/yt.js');
+  const seen = [];
+  const vid = (id, sec) => ({ id, snippet: { title: 't ' + id, channelId: 'C1', channelTitle: 'Ch', publishedAt: new Date(Date.now() - 2 * 864e5).toISOString(), thumbnails: {} }, statistics: { viewCount: '1000' }, contentDetails: { duration: `PT${sec}S` } });
+  const f = async (url) => {
+    const u = new URL(url); seen.push(u.pathname.split('/').pop() + ':' + (u.searchParams.get('regionCode') || '-') + ':' + (u.searchParams.get('relevanceLanguage') || '-'));
+    const r = u.searchParams.get('regionCode');
+    if (u.searchParams.get('chart')) return new Response(JSON.stringify({ items: r === 'US' || r === 'IN' ? [{ id: 'b' }, { id: 'a' }] : r === 'JP' ? [{ id: 'a' }] : [] }));
+    if (u.pathname.endsWith('/search')) return new Response(JSON.stringify({ items: [{ id: { videoId: 'a' } }] }));
+    if (u.pathname.endsWith('/videos')) return new Response(JSON.stringify({ items: u.searchParams.get('id').split(',').map((id) => vid(id, id === 'a' ? 600 : 40)) }));
+    return new Response(JSON.stringify({ items: [{ id: 'C1', snippet: { thumbnails: {} }, statistics: { viewCount: '10000', videoCount: '10', subscriberCount: '50' } }] }));
+  };
+  const t = await findOutliers({ mode: 'trending', region: 'WW', min: '0' }, 'k', f);
+  assert.equal(t.region, 'WW');
+  assert.equal(seen.filter((x) => x.startsWith('videos:') && x !== 'videos:-:-').length, 12);
+  const a = t.results.find((r) => r.id === 'a'), b = t.results.find((r) => r.id === 'b');
+  assert.equal(a.countries, 3); assert.equal(b.countries, 2);
+  assert.equal(a.isShort, false); assert.equal(b.isShort, true);
+  seen.length = 0;
+  await findOutliers({ mode: 'topic', q: 'cats', region: 'WW', min: '0' }, 'k', f);
+  assert.ok(seen.includes('search:-:-'));
+});

@@ -713,7 +713,7 @@ $('o-form').addEventListener('submit', async (ev) => {
   busy($('o-form'), $('o-out'), 'Looking for videos that beat their channel’s usual views…', async () => {
     const d = await api('/api/outliers', params);
     if (oMode === 'video' && !$('o-q').value) $('o-q').value = d.query;
-    const head = d.mode === 'trending' ? `Trending in ${esc(d.region)}` : `Results for “${esc(d.query)}”${d.seed ? ` (from “${esc(d.seed.title)}”)` : ''}`;
+    const head = d.mode === 'trending' ? (d.region === 'WW' ? 'Trending worldwide' : `Trending in ${esc(d.region)}`) : `Results for “${esc(d.query)}”${d.seed ? ` (from “${esc(d.seed.title)}”)` : ''}`;
     oResults = new Map(d.results.map((r) => [r.id, r]));
     const card = (r) => `
       <div class="oc">
@@ -725,6 +725,7 @@ $('o-form').addEventListener('submit', async (ev) => {
         <a class="t" href="https://www.youtube.com/watch?v=${esc(r.id)}" target="_blank" rel="noopener">${esc(r.title)}</a>
         <div class="muted">${esc(r.channel.name)} · ${r.channel.subscribers != null ? compact(r.channel.subscribers) + ' subs' : 'subs hidden'}</div>
         <div class="muted">${compact(r.views)} views · ${r.likes != null ? compact(r.likes) + ' likes' : 'likes hidden'} · ${ago(r.published)}</div>
+        ${r.countries > 1 ? `<div class="muted">${r.countries >= 12 ? 'Trending in all 12 big countries checked' : `Trending in ${r.countries} of 12 big countries checked`}</div>` : ''}
         <div class="muted">${vphFmt(r.vph)} views an hour · channel average ${compact(r.channel.avgViews)} a video</div>
         <button type="button" class="copy oa-btn" data-analyze="${esc(r.id)}">${AN_ICON}Analyze this outlier</button>
       </div>`;
