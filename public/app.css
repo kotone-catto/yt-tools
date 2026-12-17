@@ -653,3 +653,28 @@ a.copy.dl small{color:var(--mute);font-weight:500;font-size:12.5px}
 .oc a.t{color:inherit;text-decoration:none}.oc a.t:hover{text-decoration:underline}
 .oc .oa-btn{margin-top:auto}
 .oc .muted:last-of-type{margin-bottom:4px}
+/* projections */
+svg.line.proj{height:170px}
+svg.line .band{fill:var(--accent-soft);opacity:.8}
+svg.line .dash{stroke-dasharray:7 6}
+svg.line .today{stroke:var(--mute);stroke-width:1;stroke-dasharray:2 4}
+.proj-table{width:100%;border-collapse:collapse;font-size:14px;margin-top:10px}
+.proj-table th{text-align:left;font-size:12.5px;color:var(--mute);font-weight:600;padding:6px 10px}
+.proj-table td{padding:8px 10px;border-top:1px solid light-dark(rgba(0,0,0,.06),rgba(255,255,255,.07));vertical-align:top;font-variant-numeric:tabular-nums}
+.proj-table td small{display:block;font-size:12px}
+.proj-table tr.now td{font-weight:600}
+.miles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:8px;margin:14px 0 4px}
+.miles div{background:var(--card);border-radius:14px;padding:10px 12px}.miles b{display:block;font-size:20px;letter-spacing:-.02em}
+.miles span{display:block;font-size:13px}.miles small{color:var(--mute);font-size:12px}
+@media(max-width:600px){.proj-table{font-size:13px}.proj-table td,.proj-table th{padding:7px 6px}}
+/* phones: the analytics tabs (seven of them) scroll sideways in one tidy row, with a fade hinting at more */
+@media(max-width:560px){
+  .an-tabs{display:flex!important;flex-wrap:nowrap!important;overflow-x:auto!important;scrollbar-width:none;-webkit-mask:linear-gradient(90deg,#000 85%,transparent);mask:linear-gradient(90deg,#000 85%,transparent);padding-right:28px}
+  .an-tabs::-webkit-scrollbar{display:none}
+  .an-tabs button{flex:none;white-space:nowrap!important;padding:6px 12px!important}
+  .kit-tabs:has(> :nth-child(4)){grid-template-columns:repeat(2,minmax(0,1fr))}
+  .minis{grid-template-columns:repeat(auto-fit,minmax(90px,1fr))}.minis b{font-size:17px}
+  .proj-table td:first-child,.proj-table td small{white-space:nowrap}
+  .proj-table th:last-child,.proj-table td:last-child{display:none}
+}
+@media(max-width:560px){.an-tabs.end{-webkit-mask:none;mask:none}}

@@ -251,9 +251,10 @@ function channelAnalytics(d) {
     },
   };
   panes.growth = () => { setTimeout(() => loadGrowth(d.channel.url), 0); return '<p class="wait">Loading growth history…</p>'; };
+  panes.future = () => { setTimeout(() => loadProjection(d), 0); return '<p class="wait">Working out projections…</p>'; };
   analyticsData.set('channel', { vids, panes });
   return `<div class="card analytics" data-an="channel"><div class="an-head"><h2>Analytics</h2><span class="muted">Last ${d.videos.length} uploads</span></div>
-    <div class="seg an-tabs">${[['perf', 'Performance'], ['growth', 'Growth'], ['rhythm', 'Upload rhythm'], ['formats', 'Long vs Shorts'], ['lengths', 'Video length'], ['top', 'Top videos']].map(([k, n], i) => `<button type="button" data-pane="${k}" class="${i ? '' : 'on'}">${n}</button>`).join('')}</div>
+    <div class="seg an-tabs">${[['perf', 'Performance'], ['growth', 'Growth'], ['future', 'Projections'], ['rhythm', 'Upload rhythm'], ['formats', 'Long vs Shorts'], ['lengths', 'Video length'], ['top', 'Top videos']].map(([k, n], i) => `<button type="button" data-pane="${k}" class="${i ? '' : 'on'}">${n}</button>`).join('')}</div>
     <div class="an-body">${panes.perf()}</div></div>`;
 }
 // Where one video stands among the channel's other recent uploads of the same format.
@@ -295,6 +296,103 @@ function growthHtml(h, key) {
     ${lineChart(h.points, key, key === 'v' || key === 's' ? compact : full)}
     <p class="muted">Saved once a day since ${esc(new Date(h.since).toLocaleDateString())}.${key === 's' ? ' YouTube rounds subscriber counts over 1,000, so that line moves in steps.' : ''}</p>`;
 }
+// ---------- projections: where the channel is heading if its current pace holds ----------
+// Pace comes from saved daily history when there's enough of it (measured), otherwise from the channel's
+// public numbers (estimated): daily views from lifetime and recent uploads, subscribers per view from lifetime.
+const DAY_MS = 864e5;
+function channelPace(d, h) {
+  const st = d.stats, ageDays = Math.max(30, (Date.now() - Date.parse(d.channel.created)) / DAY_MS);
+  const pts = (h?.points || []).filter((p) => p.v != null);
+  const lastP = pts[pts.length - 1];
+  // measured: compare today with the oldest point up to 90 days back
+  if (lastP && pts.length >= 2) {
+    const cutoff = new Date(Date.now() - 90 * DAY_MS).toISOString().slice(0, 10);
+    const first = pts.find((p) => p.d >= cutoff) || pts[0];
+    const span = (Date.parse(lastP.d) - Date.parse(first.d)) / DAY_MS;
+    if (span >= 14) {
+      const subsOk = first.s != null && lastP.s != null && lastP.s !== first.s;
+      return {
+        kind: 'measured', span: Math.round(span),
+        views: Math.max(0, (lastP.v - first.v) / span),
+        subs: subsOk ? (lastP.s - first.s) / span : (st.subscribers && st.views ? ((lastP.v - first.v) / span) * (st.subscribers / st.views) : 0),
+        subsRough: !subsOk,
+      };
+    }
+  }
+  if (st.views == null) return null;
+  const lifetime = st.views / ageDays;
+  const recent = ((d.summary.last30?.longViews || 0) + (d.summary.last30?.shortViews || 0)) / 30;
+  const views = Math.max(lifetime, recent);
+  const subs = st.subscribers && st.views ? views * (st.subscribers / st.views) : null;
+  return { kind: 'estimated', views, subs, subsRough: false };
+}
+const MILESTONES = [100, 500, 1e3, 5e3, 1e4, 25e3, 5e4, 1e5, 25e4, 5e5, 1e6, 2e6, 5e6, 1e7, 2e7, 5e7, 1e8, 2e8, 5e8];
+const HORIZONS = [['30 days', 30], ['3 months', 91], ['6 months', 182], ['1 year', 365], ['2 years', 730], ['5 years', 1826]];
+let projState = null;
+function projectionHtml(d, h, key = 's') {
+  const pace = channelPace(d, h);
+  if (!pace) return '<p class="note">This channel hides its numbers, so there’s nothing to project.</p>';
+  const st = d.stats, u = pace.kind === 'measured' ? 0.2 : 0.45; // how far either way the real pace may be
+  const perWeek = d.summary.uploadsPerWeek || 0;
+  const base = { s: st.subscribers, v: st.views, n: st.videos };
+  const rate = { s: pace.subs, v: pace.views, n: perWeek / 7 };
+  const at = (k, days, f = 1) => (base[k] == null || rate[k] == null ? null : Math.max(0, Math.round(base[k] + rate[k] * f * days)));
+  const dateIn = (days) => new Date(Date.now() + days * DAY_MS).toLocaleDateString([], { month: 'short', year: 'numeric' });
+  const fmt = (k, n) => (n == null ? '—' : k === 'n' ? full(n) : compact(n));
+  const range = (k, days) => { if (k === 'n' || base[k] == null) return ''; const lo = at(k, days, rate[k] >= 0 ? 1 - u : 1 + u), hi = at(k, days, rate[k] >= 0 ? 1 + u : 1 - u); return lo === hi ? '' : `<small class="muted">${compact(lo)}–${compact(hi)}</small>`; };
+  // milestones for subscribers
+  let miles = '';
+  if (st.subscribers != null && pace.subs != null) {
+    if (pace.subs > 0.01) {
+      const next = MILESTONES.filter((m) => m > st.subscribers).slice(0, 3).map((m) => ({ m, days: (m - st.subscribers) / pace.subs })).filter((x) => x.days < 20 * 365);
+      miles = next.length ? `<div class="miles">${next.map((x) => `<div><b>${compact(x.m)}</b><span>subscribers ${x.days < 45 ? `in about ${Math.max(1, Math.round(x.days))} day${Math.round(x.days) === 1 ? '' : 's'}` : x.days < 548 ? `in about ${Math.round(x.days / 30.4)} months` : `in about ${(x.days / 365).toFixed(1)} years`}</span><small>${dateIn(x.days)}</small></div>`).join('')}</div>` : '';
+      if (st.subscribers < 1000) miles += `<p class="note">At this pace they reach the 1,000 subscribers YouTube asks for to join the Partner Program around <b>${dateIn((1000 - st.subscribers) / pace.subs)}</b>.</p>`;
+    } else miles = `<p class="note">${pace.subs < -0.01 ? `Losing about ${compact(Math.round(-pace.subs * 30))} subscribers a month at the moment.` : 'Subscriber count is flat at the moment.'}</p>`;
+  }
+  // chart: past (saved history) then the projected year, with a band for the likely range
+  const chart = (() => {
+    if (base[key] == null || rate[key] == null) return '';
+    const past = (h?.points || []).filter((p) => p[key] != null).map((p) => ({ t: Date.parse(p.d), y: p[key] }));
+    const now = Date.now(), end = now + 365 * DAY_MS, start = past.length >= 2 ? past[0].t : now;
+    const fut = [0, 91, 182, 273, 365].map((dd) => ({ t: now + dd * DAY_MS, y: at(key, dd), lo: at(key, dd, rate[key] >= 0 ? 1 - u : 1 + u), hi: at(key, dd, rate[key] >= 0 ? 1 + u : 1 - u) }));
+    const ys = [...past.map((p) => p.y), ...fut.flatMap((p) => [p.lo, p.hi, p.y])].filter((x) => x != null);
+    const lo = Math.min(...ys), hi = Math.max(...ys), spanY = hi - lo || 1, W = 600, H = 170;
+    const X = (t) => ((t - start) / (end - start || 1)) * W, Y = (v) => H - 10 - ((v - lo) / spanY) * (H - 20);
+    const band = fut.map((p) => `${X(p.t).toFixed(1)},${Y(p.hi).toFixed(1)}`).join(' ') + ' ' + [...fut].reverse().map((p) => `${X(p.t).toFixed(1)},${Y(p.lo).toFixed(1)}`).join(' ');
+    const pastLine = past.length >= 2 ? `<polyline points="${past.map((p) => `${X(p.t).toFixed(1)},${Y(p.y).toFixed(1)}`).join(' ')}" class="stroke" vector-effect="non-scaling-stroke"/>` : '';
+    const futLine = fut.map((p) => `${X(p.t).toFixed(1)},${Y(p.y).toFixed(1)}`).join(' ');
+    return `<svg class="line proj" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Projected growth over the next year"><polygon points="${band}" class="band"/>${pastLine}<polyline points="${futLine}" class="stroke dash" vector-effect="non-scaling-stroke"/><line x1="${X(now).toFixed(1)}" x2="${X(now).toFixed(1)}" y1="0" y2="${H}" class="today" vector-effect="non-scaling-stroke"/></svg>
+      <div class="axis"><span>${past.length >= 2 ? esc(new Date(start).toLocaleDateString()) : 'Today'} · ${fmt(key, past.length >= 2 ? past[0].y : base[key])}</span><span>${fmt(key, at(key, 365))} · ${dateIn(365)}</span></div>`;
+  })();
+  const how = pace.kind === 'measured'
+    ? `Based on the pace measured over the last ${pace.span} days of saved history${pace.subsRough ? ' (subscribers estimated from views, since YouTube’s rounded count hasn’t moved)' : ''}.`
+    : 'Estimated from the channel’s public numbers: daily views from its lifetime and recent uploads, and how many viewers usually subscribe. The panel saves this channel’s numbers daily, so after two weeks this becomes a measured pace.';
+  const perDay = (k, label) => (rate[k] == null ? '' : `<div><b>${rate[k] >= 0 ? '+' : '−'}${k === 'n' ? (Math.abs(rate[k]) * 30).toFixed(1) : compact(Math.abs(Math.round(rate[k] * (k === 's' && Math.abs(rate[k]) < 1 ? 30 : 1))))}</b><span>${label}</span></div>`);
+  const subsLabel = pace.subs != null && Math.abs(pace.subs) < 1 ? 'subscribers a month' : 'subscribers a day';
+  return `<div class="seg mini" data-pkey>${[['s', 'Subscribers'], ['v', 'Total views'], ['n', 'Videos']].map(([k, n]) => `<button type="button" data-pk="${k}" class="${k === key ? 'on' : ''}">${n}</button>`).join('')}</div>
+    <div class="minis">${perDay('s', subsLabel)}${perDay('v', 'views a day')}${perDay('n', 'videos a month')}</div>
+    ${chart}
+    <div class="scroll"><table class="proj-table"><thead><tr><th>In</th><th>Subscribers</th><th>Total views</th><th>Videos</th></tr></thead><tbody>
+      <tr class="now"><td>Today</td><td>${fmt('s', base.s)}</td><td>${fmt('v', base.v)}</td><td>${fmt('n', base.n)}</td></tr>
+      ${HORIZONS.map(([label, days]) => `<tr><td>${label}<small class="muted">${dateIn(days)}</small></td><td>${fmt('s', at('s', days))}${range('s', days)}</td><td>${fmt('v', at('v', days))}${range('v', days)}</td><td>${fmt('n', at('n', days))}</td></tr>`).join('')}
+    </tbody></table></div>
+    ${miles}
+    <p class="muted"><span class="pill ${pace.kind === 'measured' ? 'monetized' : 'unknown'}">${pace.kind === 'measured' ? 'Measured pace' : 'Estimated pace'}</span> ${how} Projections assume the current pace continues; one big video (or a quiet spell) changes them a lot, so the further out, the rougher.</p>`;
+}
+async function loadProjection(d) {
+  const body = document.querySelector('.analytics[data-an="channel"] .an-body'); if (!body) return;
+  let h = growth && growth.id === d.channel.id ? growth : null;
+  if (!h) { try { h = await api('/api/history', { url: d.channel.url }); growth = h; } catch { h = null; } }
+  projState = { d, h };
+  const cur = document.querySelector('.analytics[data-an="channel"] [data-pane="future"].on');
+  if (cur) body.innerHTML = projectionHtml(d, h);
+}
+// Sideways tab rows: drop the fade once scrolled to the end.
+document.addEventListener('scroll', (e) => { const t = e.target; if (t.classList?.contains('an-tabs')) t.classList.toggle('end', t.scrollLeft + t.clientWidth >= t.scrollWidth - 2); }, true);
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-pk]'); if (!b || !projState) return;
+  const body = b.closest('.an-body'); if (body) body.innerHTML = projectionHtml(projState.d, projState.h, b.dataset.pk);
+});
 async function loadGrowth(url) {
   const body = document.querySelector('.analytics[data-an="channel"] .an-body'); if (!body) return;
   try { growth = await api('/api/history', { url }); body.innerHTML = growthHtml(growth, 's'); }
@@ -308,7 +406,7 @@ document.addEventListener('click', (e) => {
   const card = e.target.closest('.analytics[data-an]'); if (!card) return;
   const a = analyticsData.get(card.dataset.an); if (!a) return;
   const pane = e.target.closest('[data-pane]'), metric = e.target.closest('[data-metric]');
-  if (pane) { card.querySelectorAll('[data-pane]').forEach((b) => b.classList.toggle('on', b === pane)); card.querySelector('.an-body').innerHTML = a.panes[pane.dataset.pane](); }
+  if (pane) { pane.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }); card.querySelectorAll('[data-pane]').forEach((b) => b.classList.toggle('on', b === pane)); card.querySelector('.an-body').innerHTML = a.panes[pane.dataset.pane](); }
   if (metric) { card.querySelectorAll('[data-metric]').forEach((b) => b.classList.toggle('on', b === metric)); card.querySelector('.chart-wrap').innerHTML = barChart(a.vids, metric.dataset.metric); }
 });
 
