@@ -678,3 +678,68 @@ svg.line .today{stroke:var(--mute);stroke-width:1;stroke-dasharray:2 4}
   .proj-table th:last-child,.proj-table td:last-child{display:none}
 }
 @media(max-width:560px){.an-tabs.end{-webkit-mask:none;mask:none}}
+
+/* ===== PHONE LAYOUT FIXES (visual review at 320–430px; phones only, computers unchanged) ===== */
+@media(max-width:700px){
+  /* iOS zooms into any field under 16px when it is tapped */
+  .glass-pick select,.slot input,#seo-desc,#seo-tags,#ch-in,textarea{font-size:16px}
+  /* tap targets: at least 38–40px tall */
+  .mode button{min-height:38px}.glass-pick select{min-height:44px}
+  .ex button{min-height:40px}
+  /* thumbnail lab: the three switches and Shuffle line up as full-width rows, equal buttons */
+  #view-thumbnails .bar{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+  #view-thumbnails .bar .seg{display:flex}
+  #view-thumbnails .bar .seg button{flex:1 1 0;min-width:0;min-height:40px;padding:0 8px}
+  #view-thumbnails .bar #shuffle{min-height:44px}
+  /* "A, B and C side by side · large, medium…" wraps on phones: give it a real line height */
+  .previews h3{line-height:1.35}
+  /* video page: "Copy all of it" no longer touches the Ads card below */
+  #video-out .cols+.card{margin-top:22px}
+  /* top channels: stat lines sit close together */
+  .tl-stats{gap:2px 12px}
+  /* outliers: the five filters in two columns instead of a long stack */
+  #o-form .filters{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  #o-form .filters select{padding:12px 10px}
+  #o-form .filters>button{grid-column:1/-1}
+  #o-form .filters:not(:has(#o-cat-wrap[hidden]))>label:last-of-type{grid-column:1/-1}
+  /* picked-keywords bar: "1 picked … Clear" on top, the count below, two equal copy buttons */
+  .kw-bar .acts{display:contents}
+  .kw-bar>b{order:1}
+  .kw-bar [data-kwcopy=clear]{order:2;margin-left:auto}
+  .kw-bar>.muted{order:3;flex-basis:100%;margin-top:-6px}
+  .kw-bar [data-kwcopy=tags],.kw-bar [data-kwcopy=hashtags]{order:4;flex:1 1 auto;min-width:0;white-space:nowrap;padding-left:10px;padding-right:10px}
+}
+@media(max-width:600px){
+  /* tile grids: an odd last tile fills the row instead of leaving a gap (7 tiles = 2+2+2+1 wide) */
+  .tiles>.tile:last-child:nth-child(odd){grid-column:1/-1}
+}
+@media(max-width:560px){
+  /* analytics card inside the channel panel: less double padding so charts and tables get the width */
+  .panel>.analytics,.panel .analytics{margin-left:-6px;margin-right:-6px;padding:16px 14px}
+  /* small stat boxes: three in a row when there are three, else pairs; an odd last one fills its row */
+  .minis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .minis:has(>:nth-child(3):last-child){grid-template-columns:repeat(3,minmax(0,1fr))}
+  .minis>:last-child:nth-child(odd):not(:nth-child(3)){grid-column:1/-1}
+  .minis div{padding:10px}
+  .minis span{display:block;line-height:1.35;margin-top:3px}
+  .tiles .tile>span{display:block;line-height:1.4;margin-top:2px}
+  /* bar rows: room for labels like “Shorts, usual views” */
+  .brow{grid-template-columns:minmax(0,10em) minmax(0,1fr) auto}
+  /* metric switches (Views / Views an hour / Likes / …): whole labels, rows that fill the width */
+  .seg.mini{display:flex!important;flex-wrap:wrap;border-radius:20px}
+  .seg.mini button{flex:1 1 auto;white-space:nowrap!important;padding:6px 10px!important}
+  /* upload kit tabs: "Monetization" fits on one line */
+  .kit-tabs .ph-hide{display:none}
+}
+@media(max-width:560px){
+  /* two- and three-way switches (Upload kit, Compare, Outliers, Long/Shorts): one line each, widths follow the labels */
+  .kit-tabs:not(:has(> :nth-child(4))),#o-modes,#cmp-tabs{display:flex!important}
+  .kit-tabs:not(:has(> :nth-child(4))) button,#o-modes button,#cmp-tabs button{flex:1 1 auto;white-space:nowrap}
+}
+@media(max-width:360px){
+  /* the smallest phones: metric switches with three options stay in one row */
+  .seg.mini:has(> :nth-child(3):last-child){display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))}
+  .seg.mini button{font-size:12.5px;padding:6px 4px!important}
+  .kit-tabs button,#o-modes button,#cmp-tabs button{padding-left:4px!important;padding-right:4px!important}
+}
+@media(max-width:349px){#o-form .filters{grid-template-columns:minmax(0,1fr)}#o-form .filters>label{grid-column:auto!important}}

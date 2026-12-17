@@ -44,6 +44,12 @@ const goal = Math.max(0, Number(q.get('goal')) || 0);
 document.body.className = ['dark', 'light', 'clear'].includes(q.get('theme')) ? q.get('theme') : 'dark';
 // Preview only: a checkerboard shows what is see-through. Stream links never include this.
 if (q.get('preview') === '1') document.body.style.background = 'repeating-conic-gradient(#888 0 25%, #666 0 50%) 0 0 / 24px 24px';
+const box0 = document.getElementById('box');
+// Preview only: shrink the counter to fit a narrow preview (on a phone) instead of cutting it off.
+if (q.get('preview') === '1' && innerWidth < 440) {
+  const fit = () => { const s = Math.min(1, (innerWidth - 12) / box0.offsetWidth, (innerHeight - 12) / box0.offsetHeight); box0.style.transform = s < 1 ? `scale(${s})` : ''; };
+  new ResizeObserver(fit).observe(box0); addEventListener('resize', fit);
+}
 document.documentElement.style.setProperty('--size', Math.min(200, Math.max(16, Number(q.get('size')) || 48)) + 'px');
 const box = document.getElementById('box');
 const fmt = (n) => Math.round(n).toLocaleString('en-US');
