@@ -771,9 +771,10 @@ paintThemeButtons();
 const liquid = (() => {
   const ua = navigator.userAgent;
   const ok = /Chrome\/|Edg\//.test(ua) && !/CriOS|FxiOS|EdgiOS/.test(ua); // iPhone browsers all use Safari's engine
-  const SEL = '.top,.tabbar,.ask,.grid-in,#o-form,.panel,.card,.ctr,.lab .slots,.lab .fields,.calc .fields,.vhead,.bars>div,.scroll:has(table),.foot,.tile,.seg,.mode,.glass-pick select,.chip,.acts button';
+  // Bending is costly, so only the big glass pieces get a lens; small tiles and buttons keep the Clear look.
+  const SEL = '.top,.tabbar,.ask,.grid-in,#o-form,.panel,.card:not(.panel .card):not(.ctr .card),.ctr,.lab .fields,.calc .fields,.vhead';
   const ns = 'http://www.w3.org/2000/svg';
-  let defs, ro, mo, n = 0, on = false;
+  let defs, ro, mo, onScroll, n = 0, on = false;
   const sized = new WeakMap();
   // Displacement map: red pushes sideways, green up/down; 128 means "no bend". Strong near the edges, flat in the middle.
   function map(w, h, e) {
@@ -800,6 +801,7 @@ const liquid = (() => {
     sized.set(el, { id, w, h });
     const v = `url(#${id}) blur(0.6px) saturate(160%)`;
     el.style.backdropFilter = v; el.style.webkitBackdropFilter = v;
+    el.classList.add('lq-on');
   }
   function all() { document.querySelectorAll(SEL).forEach((el) => { if (el.offsetParent || getComputedStyle(el).position === 'fixed') { lens(el); ro.observe(el); } }); }
   return {
@@ -808,14 +810,22 @@ const liquid = (() => {
       if (!ok || on) return; on = true;
       defs = document.createElementNS(ns, 'svg'); defs.id = 'lq-defs'; defs.setAttribute('aria-hidden', 'true'); document.body.append(defs);
       ro = new ResizeObserver((items) => items.forEach((i) => on && lens(i.target)));
-      let t; mo = new MutationObserver(() => { clearTimeout(t); t = setTimeout(() => on && all(), 120); });
-      mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
+      // Look for new glass pieces only when results appear, not on every tiny text update.
+      let t; mo = new MutationObserver((list) => {
+        if (!list.some((m) => [...m.addedNodes].some((n) => n.nodeType === 1 && (n.matches?.(SEL) || n.querySelector?.(SEL))))) return;
+        clearTimeout(t); t = setTimeout(() => on && all(), 250);
+      });
+      mo.observe(document.querySelector('main'), { childList: true, subtree: true });
+      // Pause the bending while scrolling (it has to be redrawn every frame), and bring it back when scrolling stops.
+      let st; onScroll = () => { document.documentElement.classList.add('lq-moving'); clearTimeout(st); st = setTimeout(() => document.documentElement.classList.remove('lq-moving'), 180); };
+      addEventListener('scroll', onScroll, { passive: true });
       addEventListener('hashchange', () => setTimeout(() => on && all(), 50));
       all();
     },
     stop() {
       if (!on) return; on = false; ro.disconnect(); mo.disconnect(); defs.remove();
-      document.querySelectorAll(SEL).forEach((el) => { el.style.backdropFilter = ''; el.style.webkitBackdropFilter = ''; });
+      removeEventListener('scroll', onScroll); document.documentElement.classList.remove('lq-moving');
+      document.querySelectorAll('.lq-on').forEach((el) => { el.style.backdropFilter = ''; el.style.webkitBackdropFilter = ''; el.classList.remove('lq-on'); });
     },
   };
 })();
