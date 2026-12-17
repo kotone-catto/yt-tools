@@ -209,9 +209,10 @@ function channelAnalytics(d) {
         <div><h3>Fastest growing</h3><div class="vids">${byVph.map((v) => row(v, vphFmt(v.vph) + ' views an hour')).join('')}</div></div></div>`;
     },
   };
+  panes.growth = () => { setTimeout(() => loadGrowth(d.channel.url), 0); return '<p class="wait">Loading growth history…</p>'; };
   analyticsData.set('channel', { vids, panes });
   return `<div class="card analytics" data-an="channel"><div class="an-head"><h2>Analytics</h2><span class="muted">Last ${d.videos.length} uploads</span></div>
-    <div class="seg an-tabs">${[['perf', 'Performance'], ['rhythm', 'Upload rhythm'], ['formats', 'Long vs Shorts'], ['lengths', 'Video length'], ['top', 'Top videos']].map(([k, n], i) => `<button type="button" data-pane="${k}" class="${i ? '' : 'on'}">${n}</button>`).join('')}</div>
+    <div class="seg an-tabs">${[['perf', 'Performance'], ['growth', 'Growth'], ['rhythm', 'Upload rhythm'], ['formats', 'Long vs Shorts'], ['lengths', 'Video length'], ['top', 'Top videos']].map(([k, n], i) => `<button type="button" data-pane="${k}" class="${i ? '' : 'on'}">${n}</button>`).join('')}</div>
     <div class="an-body">${panes.perf()}</div></div>`;
 }
 // Where one video stands among the channel's other recent uploads of the same format.
@@ -233,6 +234,35 @@ function videoAnalytics(d) {
     <p class="muted">Each dot is one of the channel’s recent videos; the large dot is this one. Further right is better.</p></div>`;
 }
 const analyticsData = new Map();
+// Growth history: line chart of daily snapshots, plus gains over a day, week and month.
+let growth = null;
+function lineChart(points, key, fmt) {
+  const pts = points.filter((p) => p[key] != null); if (pts.length < 2) return '<p class="muted">Not enough data for this yet.</p>';
+  const vals = pts.map((p) => p[key]), lo = Math.min(...vals), hi = Math.max(...vals), span = hi - lo || 1;
+  const W = 600, H = 160, x = (i) => (i / (pts.length - 1)) * W, y = (v) => H - 8 - ((v - lo) / span) * (H - 16);
+  const line = pts.map((p, i) => `${x(i).toFixed(1)},${y(p[key]).toFixed(1)}`).join(' ');
+  return `<svg class="line" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Growth over time"><polygon points="0,${H} ${line} ${W},${H}" class="area"/><polyline points="${line}" class="stroke" vector-effect="non-scaling-stroke"/></svg>
+    <div class="axis"><span>${esc(new Date(pts[0].d).toLocaleDateString())} · ${esc(fmt(vals[0]))}</span><span>${esc(fmt(vals[vals.length - 1]))} · today</span></div>`;
+}
+function growthHtml(h, key) {
+  if (!h.points.length) return `<p class="note">${h.full ? 'Tracking is full right now. Spots free up as channels stop being checked, so try again in a few days.' : 'Tracking starts now: this channel’s numbers will be saved every day from today.'}</p>`;
+  if (h.points.length < 2) return `<p class="note">Tracking since ${esc(new Date(h.since).toLocaleDateString())}. YouTube doesn’t share past numbers, so the charts fill in day by day. Check back tomorrow.</p>`;
+  const g = h.gains, sign = (n) => (n == null ? '—' : (n >= 0 ? '+' : '−') + compact(Math.abs(n)));
+  const cell = (label, x) => `<div><b>${x ? sign(key === 'v' ? x.views : key === 'n' ? x.videos : x.subs) : '—'}</b><span>${label}</span></div>`;
+  return `<div class="seg mini" data-gkey>${[['s', 'Subscribers'], ['v', 'Total views'], ['n', 'Videos']].map(([k, n]) => `<button type="button" data-gk="${k}" class="${k === key ? 'on' : ''}">${n}</button>`).join('')}</div>
+    <div class="minis">${cell('last day', g.day)}${cell('last 7 days', g.week)}${cell('last 30 days', g.month)}</div>
+    ${lineChart(h.points, key, key === 'v' || key === 's' ? compact : full)}
+    <p class="muted">Saved once a day since ${esc(new Date(h.since).toLocaleDateString())}.${key === 's' ? ' YouTube rounds subscriber counts over 1,000, so that line moves in steps.' : ''}</p>`;
+}
+async function loadGrowth(url) {
+  const body = document.querySelector('.analytics[data-an="channel"] .an-body'); if (!body) return;
+  try { growth = await api('/api/history', { url }); body.innerHTML = growthHtml(growth, 's'); }
+  catch (e) { body.innerHTML = e.code === 'quota' ? quotaHtml() : `<div class="err">${esc(e.message)}</div>`; startResetTimers(); }
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-gk]'); if (!b || !growth) return;
+  const body = b.closest('.an-body'); if (body) body.innerHTML = growthHtml(growth, b.dataset.gk);
+});
 document.addEventListener('click', (e) => {
   const card = e.target.closest('.analytics[data-an]'); if (!card) return;
   const a = analyticsData.get(card.dataset.an); if (!a) return;

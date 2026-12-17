@@ -1,9 +1,10 @@
 import { CheckError, parseInput } from './checker.js';
 import { analyzeChannel, analyzeVideo, findOutliers, channelCounts, videoCounts } from './yt.js';
+import { recordSnapshot, channelHistory } from './history.js';
 import { suggestKeywords, keywordCompetition, keywordPopularity, rankTracker, topChannels } from './keywords.js';
 
 // Bump when results change shape, so cached answers from an older version aren't reused.
-const CACHE_VERSION = 'v11';
+const CACHE_VERSION = 'v12';
 const CACHE_SECONDS = 60 * 60;
 const VIDEO_CACHE_SECONDS = 10 * 60; // videos change fast: reuse for 10 minutes only // reuse a result for 1 hour, so numbers stay fresh but YouTube is asked less
 
@@ -22,6 +23,7 @@ const ROUTES = {
   '/api/suggest': true,
   '/api/kwpop': true,
   '/api/rank': true,
+  '/api/history': true,
   '/api/topchannels': true,
   '/api/img': true,
   '/api/competition': true,
@@ -80,7 +82,7 @@ async function imageRelay(u) {
   return new Response(r.body, { headers: { 'content-type': r.headers.get('content-type') || 'image/jpeg', 'cache-control': 'public, max-age=86400' } });
 }
 
-export async function handle(request, env = {}) {
+export async function handle(request, env = {}, ctx = null) {
   const url = new URL(request.url);
   // Site name and credit line, editable in Cloudflare → Settings → Variables (SITE_NAME, CREDIT).
   if (url.pathname === '/api/config') {
@@ -99,6 +101,7 @@ export async function handle(request, env = {}) {
       return json(await cachedKey(`/api/kwpop/${o.gl}/${o.hl}/${(o.q || '').toLowerCase()}`, () => keywordPopularity(o.q, o), 6 * 3600));
     }
     if (url.pathname === '/api/img') return imageRelay(url.searchParams.get('u'));
+    if (url.pathname === '/api/history') return json(await channelHistory(raw, env));
     if (url.pathname === '/api/rank') {
       const o = Object.fromEntries(url.searchParams);
       return json(await cachedKey(`/api/rank/${o.region}/${(o.q || '').toLowerCase()}/${o.target}`, () => rankTracker(o.q, o.target, o, env.YT_API_KEY), 3 * 3600));
@@ -125,7 +128,13 @@ export async function handle(request, env = {}) {
       return json(await cachedKey('/api/outliers?' + new URLSearchParams(Object.entries(o).sort()).toString().toLowerCase(), () => findOutliers(o, env.YT_API_KEY)));
     }
     const run = url.pathname === '/api/video' ? async () => liveVph(await route(raw, env.YT_API_KEY)) : () => route(raw, env.YT_API_KEY);
-    return json(await cached(url.pathname, raw, run));
+    const result = await cached(url.pathname, raw, run);
+    // Every channel someone checks gets a daily growth snapshot (in the background, so the page isn't slowed).
+    if (url.pathname === '/api/channel' && env.HISTORY && result?.channel?.id) {
+      const job = recordSnapshot(env.HISTORY, { id: result.channel.id, subscribers: result.stats.hidden ? null : result.stats.subscribers, views: result.stats.views, videos: result.stats.videos }).catch(() => {});
+      ctx?.waitUntil ? ctx.waitUntil(job) : await job;
+    }
+    return json(result);
   } catch (e) {
     const known = e instanceof CheckError;
     return json({ ok: false, error: known ? e.message : 'Unexpected error: ' + e.message, code: known ? e.code || undefined : undefined }, known ? e.status : 500);

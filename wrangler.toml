@@ -9,3 +9,12 @@ keep_vars = true
 directory = "./public"
 binding = "ASSETS"
 run_worker_first = ["/api/*"]
+
+# Growth history: daily snapshots of tracked channels (free Workers KV storage)
+[[kv_namespaces]]
+binding = "HISTORY"
+id = "5e2253f39fa346fda3c2ab097c7389a5"
+
+# Take the daily growth snapshot once a day
+[triggers]
+crons = ["23 7 * * *"]

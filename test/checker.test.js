@@ -297,3 +297,42 @@ test('top channels are sorted by subscribers', async () => {
   const r = await topChannels('camera', {}, 'k', f);
   assert.equal(r.channels[0].name, 'B'); assert.equal(r.channels[0].avgViews, 900);
 });
+
+// A tiny in-memory stand-in for Cloudflare KV.
+const memKV = () => { const m = new Map(); return { get: async (k, t) => (m.has(k) ? (t === 'json' ? JSON.parse(m.get(k)) : m.get(k)) : null), put: async (k, v) => { m.set(k, v); }, delete: async (k) => { m.delete(k); }, m }; };
+
+test('growth history: one snapshot a day, capped tracking, gains', async () => {
+  const { recordSnapshot, channelHistory } = await import('../src/history.js');
+  const kv = memKV();
+  await recordSnapshot(kv, { id: CH, subscribers: 100, views: 1000, videos: 5 });
+  await recordSnapshot(kv, { id: CH, subscribers: 120, views: 1100, videos: 5 }); // same day: ignored
+  const pts = JSON.parse(kv.m.get('h:' + CH));
+  assert.equal(pts.length, 1); assert.equal(pts[0].s, 100);
+  // pretend yesterday and a week ago exist
+  const d = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+  kv.m.set('h:' + CH, JSON.stringify([{ d: d(8), s: 50, v: 500, n: 3 }, { d: d(1), s: 90, v: 900, n: 4 }, { d: d(0), s: 100, v: 1000, n: 5 }]));
+  const h = await channelHistory(CH, { HISTORY: kv, YT_API_KEY: 'k' });
+  assert.equal(h.gains.day.subs, 10); assert.equal(h.gains.week.views, 500); assert.equal(h.tracking, true);
+});
+
+test('growth history frees up room by itself', async () => {
+  const { recordSnapshot, snapshotAll, compact } = await import('../src/history.js');
+  const d = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+  // channels nobody checked for 90+ days are forgotten by the daily job
+  const kv = memKV();
+  kv.m.set('tracked', JSON.stringify([{ id: 'UCold', seen: d(120) }, { id: 'UCnew', seen: d(2) }])); kv.m.set('h:UCold', '[]');
+  await snapshotAll({ HISTORY: kv, YT_API_KEY: 'k' }, async () => ({ ok: true, json: async () => ({ items: [] }) }));
+  assert.deepEqual(JSON.parse(kv.m.get('tracked')).map((x) => x.id), ['UCnew']); assert.equal(kv.m.has('h:UCold'), false);
+  // when full, the least recently viewed channel makes room
+  const full = memKV();
+  full.m.set('tracked', JSON.stringify(Array.from({ length: 400 }, (_, i) => ({ id: 'UC' + i, seen: i === 7 ? d(40) : d(1) })))); full.m.set('h:UC7', '[]');
+  const r = await recordSnapshot(full, { id: 'UCbrandnew', subscribers: 1, views: 1, videos: 1 });
+  assert.equal(r.tracked, true); const ids = JSON.parse(full.m.get('tracked')).map((x) => x.id);
+  assert.equal(ids.length, 400); assert.ok(!ids.includes('UC7')); assert.ok(ids.includes('UCbrandnew')); assert.equal(full.m.has('h:UC7'), false);
+  // old history is thinned to one point a week, recent stays daily
+  const pts = Array.from({ length: 400 }, (_, i) => ({ d: d(400 - i), s: i, v: i, n: i }));
+  const c = compact(pts);
+  assert.ok(c.length < 300 && c.length > 200, String(c.length));
+  const recent = (p) => (Date.now() - Date.parse(p.d)) / 864e5 <= 170;
+  assert.equal(c.filter(recent).length, pts.filter(recent).length, 'every recent daily point is kept');
+});
