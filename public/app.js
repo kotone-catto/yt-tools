@@ -616,15 +616,27 @@ $('calc-load').addEventListener('submit', (ev) => {
 });
 
 // ---------- start ----------
-// Light / dark / auto (follows the device). Remembered only in this browser.
+// Light / dark. By default the site follows the device; picking the device's own look
+// goes back to following it. The choice is remembered only in this browser.
+const deviceDark = matchMedia('(prefers-color-scheme: dark)');
+const shownTheme = () => document.documentElement.dataset.theme || (deviceDark.matches ? 'dark' : 'light');
+function paintThemeButtons() {
+  document.querySelectorAll('[data-mode-set]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.modeSet === shownTheme())));
+}
 function setTheme(m) {
-  if (m === 'light' || m === 'dark') document.documentElement.dataset.theme = m;
-  else delete document.documentElement.dataset.theme;
-  try { m === 'auto' ? localStorage.removeItem('ytt-theme') : localStorage.setItem('ytt-theme', m); } catch {}
-  document.querySelectorAll('[data-mode-set]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.modeSet === m)));
+  const device = deviceDark.matches ? 'dark' : 'light';
+  if (m === device) {
+    delete document.documentElement.dataset.theme;
+    try { localStorage.removeItem('ytt-theme'); } catch {}
+  } else {
+    document.documentElement.dataset.theme = m;
+    try { localStorage.setItem('ytt-theme', m); } catch {}
+  }
+  paintThemeButtons();
 }
 document.querySelectorAll('[data-mode-set]').forEach((b) => b.addEventListener('click', () => setTheme(b.dataset.modeSet)));
-setTheme(document.documentElement.dataset.theme || 'auto');
+deviceDark.addEventListener('change', paintThemeButtons);
+paintThemeButtons();
 fetch('/api/config').then((r) => r.json()).then((c) => {
   if (!c.ok) return;
   $('site-name').textContent = c.name;
