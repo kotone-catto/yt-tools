@@ -224,3 +224,8 @@ test('hidden likes are estimated from the channel like rate', async () => {
   assert.equal(t.likes, 350);
   assert.match(t.basis, /typical/);
 });
+
+test('used-up daily allowance is reported with a code', async () => {
+  const f = async () => ({ ok: false, status: 403, json: async () => ({ error: { errors: [{ reason: 'quotaExceeded' }] } }) });
+  await assert.rejects(analyzeChannel('@test', 'k', f), (e) => e.code === 'quota' && /used up/.test(e.message));
+});

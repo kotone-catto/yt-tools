@@ -90,6 +90,6 @@ export async function handle(request, env = {}) {
     return json(await cached(url.pathname, raw, run));
   } catch (e) {
     const known = e instanceof CheckError;
-    return json({ ok: false, error: known ? e.message : 'Unexpected error: ' + e.message }, known ? e.status : 500);
+    return json({ ok: false, error: known ? e.message : 'Unexpected error: ' + e.message, code: known ? e.code || undefined : undefined }, known ? e.status : 500);
   }
 }

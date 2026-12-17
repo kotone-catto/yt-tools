@@ -42,8 +42,36 @@ async function api(path, params) {
   const r = await fetch(path + '?' + new URLSearchParams(params));
   let d;
   try { d = await r.json(); } catch { throw new Error('The server sent an unreadable answer. Try again.'); }
-  if (!d.ok) throw new Error(d.error || 'Something went wrong.');
+  if (!d.ok) { const err = new Error(d.error || 'Something went wrong.'); err.code = d.code; throw err; }
   return d;
+}
+
+// ----- Daily allowance reset countdown -----
+// YouTube resets the site's daily allowance at midnight US Pacific time.
+function msUntilReset() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: 'numeric', second: 'numeric', hourCycle: 'h23' }).formatToParts(new Date()).map((x) => [x.type, Number(x.value)]));
+  const left = 86400 - ((p.hour % 24) * 3600 + p.minute * 60 + p.second);
+  return Math.max(0, left * 1000 - new Date().getMilliseconds());
+}
+function resetText() {
+  const ms = msUntilReset();
+  const h = Math.floor(ms / 3600000), m = Math.floor((ms % 3600000) / 60000), sec = Math.floor((ms % 60000) / 1000);
+  const at = new Date(Date.now() + ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return { left: h ? `${h} h ${m} min` : m ? `${m} min ${sec} s` : `${sec} s`, at };
+}
+function quotaHtml() {
+  const t = resetText();
+  return `<div class="err quota"><b>This site has used up today’s YouTube lookups.</b><br>It resets in <span class="reset-left">${t.left}</span>, at <span class="reset-at">${t.at}</span> your time. Everything else on the page still works.</div>`;
+}
+let resetTimer = null;
+function startResetTimers() {
+  if (resetTimer || !document.querySelector('.reset-left')) return;
+  resetTimer = setInterval(() => {
+    const els = document.querySelectorAll('.reset-left');
+    if (!els.length) { clearInterval(resetTimer); resetTimer = null; return; }
+    const t = resetText();
+    els.forEach((el) => { el.textContent = msUntilReset() < 1500 ? 'a moment, so try again now' : t.left; });
+  }, 1000);
 }
 
 // Runs a form action with a busy button, a waiting line and a clear error.
@@ -53,7 +81,7 @@ async function busy(form, out, msg, work) {
   btn.disabled = true; btn.innerHTML = '<span class="spin"></span>';
   out.innerHTML = `<p class="wait">${esc(msg)}</p>`;
   try { await work(); }
-  catch (e) { out.innerHTML = `<div class="err">${esc(e.message || 'Something went wrong.')}</div>`; }
+  catch (e) { out.innerHTML = e.code === 'quota' ? quotaHtml() : `<div class="err">${esc(e.message || 'Something went wrong.')}</div>`; startResetTimers(); }
   finally { btn.disabled = false; btn.textContent = label; }
 }
 
@@ -444,7 +472,7 @@ $('fill-form').addEventListener('submit', async (ev) => {
     lab.rivals = d.videos.filter((x) => !x.isShort).slice(0, 12).map((x) => ({ title: x.title, thumb: x.thumb, channel: d.channel.name, avatar: d.channel.avatar, views: x.views, published: x.published, duration: x.duration }));
     $('fill-status').textContent = `Showing ${lab.rivals.length} real videos from ${d.channel.name} around yours.`;
     drawPreviews();
-  } catch (e) { $('fill-status').textContent = e.message; }
+  } catch (e) { $('fill-status').textContent = e.code === 'quota' ? `${e.message} It resets at ${resetText().at} your time.` : e.message; }
 });
 
 // One "video" for the previews: yours (variant) or a rival / placeholder.

@@ -25,7 +25,7 @@ async function api(path, params, key, fetchFn) {
   if (!res.ok) {
     const reason = data?.error?.errors?.[0]?.reason || '';
     if (/quota/i.test(reason)) {
-      throw new CheckError('This site has used up today’s YouTube lookups. It resets every day around midnight US Pacific time, so try again later.', 429);
+      throw new CheckError('This site has used up today’s YouTube lookups.', 429, 'quota');
     }
     if (/keyInvalid|API_KEY|forbidden|accessNotConfigured/i.test(reason + ' ' + (data?.error?.message || ''))) {
       throw new CheckError('This site can’t connect to YouTube right now. Let the person who shared it with you know.', 500);

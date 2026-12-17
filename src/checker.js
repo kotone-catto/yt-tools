@@ -16,9 +16,10 @@ const VIDEO_ID = /^[\w-]{11}$/;
 const CHANNEL_ID = /^UC[\w-]{22}$/;
 
 export class CheckError extends Error {
-  constructor(message, status = 400) {
+  constructor(message, status = 400, code = null) {
     super(message);
     this.status = status;
+    this.code = code; // e.g. 'quota' when the daily YouTube allowance is used up
   }
 }
 
