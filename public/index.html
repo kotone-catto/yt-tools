@@ -29,7 +29,7 @@
 
 <section id="view-check" class="view">
   <h1>Is this channel monetized?</h1>
-  <p class="lede">Paste any YouTube video, Short or channel link. You get the verdict with its proof, exact public stats from YouTube’s official API, and an earnings estimate.</p>
+  <p class="lede">Paste a link to any YouTube channel, video or Short. You’ll see whether the channel makes money from YouTube and why we think so, plus its key numbers and roughly what it earns.</p>
   <form class="ask" id="check-form">
     <input id="check-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="youtube.com/@channel or a video link" aria-label="YouTube link">
     <button type="submit">Check</button>
@@ -39,7 +39,7 @@
 
 <section id="view-compare" class="view" hidden>
   <h1>Compare channels</h1>
-  <p class="lede">Up to four channels side by side: size, recent performance, upload pace and estimated earnings. Any video or channel link works.</p>
+  <p class="lede">Put up to four channels side by side to see who’s bigger, whose videos do better, who uploads more and who likely earns more. Paste a channel or any of its videos.</p>
   <form id="compare-form" class="grid-in">
     <input id="cmp-1" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Channel 1" aria-label="Channel 1">
     <input id="cmp-2" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Channel 2" aria-label="Channel 2">
@@ -52,7 +52,7 @@
 
 <section id="view-video" class="view" hidden>
   <h1>How is this video doing?</h1>
-  <p class="lede">Exact views, likes and comments, and how the video compares with the channel’s own typical video.</p>
+  <p class="lede">Paste a video to see its views, likes and comments, and whether it’s doing better or worse than that channel usually does.</p>
   <form class="ask" id="video-form">
     <input id="video-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="youtube.com/watch?v=… or a Shorts link" aria-label="Video link">
     <button type="submit">Analyze</button>
@@ -62,7 +62,7 @@
 
 <section id="view-outliers" class="view" hidden>
   <h1>Find outliers</h1>
-  <p class="lede">Videos pulling far more views than their channel normally gets: a sign the idea, title or thumbnail struck a nerve. “5×” means five times the channel’s average video.</p>
+  <p class="lede">Find videos that got far more views than their channel usually gets. Those are the ideas, titles and thumbnails that clearly worked. “5×” means five times the channel’s usual views.</p>
   <div class="seg modes" role="group" aria-label="Where to look" id="o-modes">
     <button type="button" data-mode="trending" class="on">Trending now</button>
     <button type="button" data-mode="topic">A topic</button>
@@ -70,7 +70,7 @@
   </div>
   <form id="o-form">
     <div class="ask" id="o-ask" hidden>
-      <input id="o-q" type="text" autocomplete="off" placeholder="Topic, for example budget cameras" aria-label="Topic">
+      <input id="o-q" type="text" autocomplete="off" placeholder="A topic, for example budget cameras" aria-label="Topic">
       <input id="o-video" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Paste a video link" aria-label="Video link" hidden>
     </div>
     <div class="filters">
@@ -86,7 +86,7 @@
 
 <section id="view-thumbnails" class="view" hidden>
   <h1>Thumbnail lab</h1>
-  <p class="lede">Add up to three thumbnails and see each one where viewers will meet it: home feed, search, phone and the Up next list. Your images stay in your browser; nothing is uploaded.</p>
+  <p class="lede">Add up to three thumbnail ideas and see how each one looks where people will actually find it: the home page, search, phones and the Up next list. Your images stay on your device and are never uploaded.</p>
 
   <div class="lab">
     <div class="slots" id="slots"></div>
@@ -101,10 +101,10 @@
       </div>
       <label>Channel picture (optional)<input id="t-avatar" type="file" accept="image/*"></label>
       <form id="fill-form" class="fill">
-        <label>Show real competitor videos around yours<input id="fill-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="A channel or video link in your niche"></label>
+        <label>Show real videos from your niche around yours<input id="fill-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="A channel or video you compete with"></label>
         <button type="submit">Load</button>
       </form>
-      <p class="hint" id="fill-status">Without this, the other slots show plain placeholders.</p>
+      <p class="hint" id="fill-status">Leave this empty to show grey boxes around your video instead.</p>
     </div>
   </div>
 
@@ -123,7 +123,7 @@
 
 <section id="view-counter" class="view" hidden>
   <h1>Live counters</h1>
-  <p class="lede">A subscriber counter and a like counter, each with its own goal and its own stream overlay. Use one or both.</p>
+  <p class="lede">Show your subscribers or likes on screen while you stream, with a goal bar if you want one. Use one counter or both.</p>
   <div class="counters">
     <div class="ctr" data-kind="subs">
       <h2>Subscriber counter</h2>
@@ -155,30 +155,30 @@
       <div class="ctr-link"></div>
     </div>
   </div>
-  <p class="muted">Subscribers refresh every minute and likes every 30 seconds. YouTube rounds subscriber counts over 1,000 to 3 digits (like 21,500,000), so that number moves in steps; likes, views and watching now are exact.</p>
+  <p class="muted">Subscribers update every minute and likes every 30 seconds. For channels over 1,000 subscribers, YouTube only shares a rounded number (like 21,500,000), so that one changes in jumps. Likes, views and viewers are exact.</p>
 </section>
 
 <section id="view-calculator" class="view" hidden>
   <h1>Earnings and sponsorship calculator</h1>
-  <p class="lede">Estimate what views are worth, and what to charge a sponsor. Fill it in yourself, or load a channel to start from its real numbers.</p>
+  <p class="lede">See what your views could earn and how much to ask sponsors for. Type in your own numbers, or paste a channel to fill them in for you.</p>
   <form class="ask" id="calc-load">
-    <input id="calc-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Optional: a channel or video link to fill this in" aria-label="Channel link">
+    <input id="calc-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Optional: paste a channel to fill this in" aria-label="Channel link">
     <button type="submit">Load channel</button>
   </form>
   <div class="calc">
     <div class="fields">
       <label>Views a month<input id="c-views" type="number" min="0" step="1000" value="500000"></label>
       <label>Share of views from Shorts (%)<input id="c-short" type="number" min="0" max="100" value="20"></label>
-      <label>Long-video RPM, $ per 1,000 views<input id="c-rpm" type="number" min="0" step="0.1" value="3"></label>
-      <label>Shorts RPM, $ per 1,000 views<input id="c-srpm" type="number" min="0" step="0.01" value="0.06"></label>
-      <p class="hint">RPM is what you keep after YouTube’s share. Typical long-video RPM runs about $1 to $6; finance, tech and business pay more, gaming and kids less. Your exact RPM is in YouTube Studio → Analytics → Revenue.</p>
-      <label>Typical views on one long video<input id="c-typical" type="number" min="0" step="100" value="25000"></label>
+      <label>Earnings per 1,000 views on long videos ($)<input id="c-rpm" type="number" min="0" step="0.1" value="3"></label>
+      <label>Earnings per 1,000 views on Shorts ($)<input id="c-srpm" type="number" min="0" step="0.01" value="0.06"></label>
+      <p class="hint">This is what you keep after YouTube takes its cut (YouTube calls it RPM). Most channels make $1 to $6 per 1,000 long-video views. Finance, tech and business pay more; gaming and kids’ content pay less. You can find your own in YouTube Studio → Analytics → Revenue.</p>
+      <label>Views you usually get on one long video<input id="c-typical" type="number" min="0" step="100" value="25000"></label>
     </div>
     <div id="calc-out"></div>
   </div>
 </section>
 
-<p class="foot"><b class="credit-foot" id="credit-foot">Made with love by catto</b><br>Stats come from the official YouTube Data API. Monetization proof comes from public channel pages. Earnings are estimates: only the channel owner can see real income and thumbnail test results, in YouTube Studio. Results are reused for up to an hour.</p>
+<p class="foot"><b class="credit-foot" id="credit-foot">Made with love by catto</b><br>Numbers come straight from YouTube and can be up to an hour old. Earnings are estimates: only a channel’s owner can see its real income and thumbnail test results.</p>
 </main>
 <script src="/app.js"></script>
 </body>

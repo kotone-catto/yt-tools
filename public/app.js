@@ -74,7 +74,7 @@ const go = (view) => { location.hash = view; };
 function timing(d) {
   const vids = d.videos.filter((v) => !v.isShort && v.ageDays >= 3);
   const base = d.summary.medianViewsLong;
-  if (vids.length < 8 || !base) return '<p class="muted">Not enough recent long videos to tell (needs 8 or more).</p>';
+  if (vids.length < 8 || !base) return '<p class="muted">This channel hasn’t posted enough long videos recently to tell (we need at least 8).</p>';
   const med = (a) => { const s = [...a].sort((x, y) => x - y); const h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };
   const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const blocks = ['Night 0–4', 'Early 4–8', 'Morning 8–12', 'Midday 12–16', 'Evening 16–20', 'Late 20–24'];
@@ -93,13 +93,13 @@ function timing(d) {
   return `<div class="bars" style="margin-top:6px">
     <div><h3>By weekday</h3>${rows(group((t) => t.getDay(), days))}</div>
     <div><h3>By time of day (your time)</h3>${rows(group((t) => Math.floor(t.getHours() / 4), blocks))}</div></div>
-    <p class="muted">× = median views versus the channel’s typical long video; the small number is how many uploads. Based on ${vids.length} recent uploads, so treat small groups as hints, not rules.</p>`;
+    <p class="muted">“2×” means videos posted then got twice the channel’s usual views. The small number is how many videos were posted at that time. This uses the last ${vids.length} uploads, so treat it as a hint, not a rule.</p>`;
 }
 
 // ---------- monetization check ----------
 function channelHtml(d) {
   const c = d.channel, s = d.stats, m = d.summary, e = d.earnings, mon = d.monetization;
-  const subNote = s.hidden ? 'hidden by the channel' : s.subscribers >= 1000 ? 'rounded by YouTube' : 'exact';
+  const subNote = s.hidden ? 'hidden by the channel' : s.subscribers >= 1000 ? 'rounded by YouTube' : 'exact count';
   const max = Math.max(1, ...d.videos.map((v) => v.views));
   const vids = d.videos.slice(0, 12).map((v) => {
     const base = v.isShort ? m.medianViewsShort : m.medianViewsLong;
@@ -107,15 +107,15 @@ function channelHtml(d) {
     return `<a class="vid" href="https://www.youtube.com/watch?v=${esc(v.id)}" target="_blank" rel="noopener">
       ${img(v.thumb)}
       <div><div class="t">${esc(v.title)}</div>
-      <div class="muted">${compact(v.views)} views · ${ago(v.published)}${v.isShort ? '<span class="tag">Short</span>' : ''}${x != null ? ` · <b>${x.toFixed(1)}×</b> typical` : ''}</div>
-      <div class="muted">${vphFmt(v.vph)} VPH since upload</div>
+      <div class="muted">${compact(v.views)} views · ${ago(v.published)}${v.isShort ? '<span class="tag">Short</span>' : ''}${x != null ? ` · <b>${x.toFixed(1)}×</b> usual` : ''}</div>
+      <div class="muted">${vphFmt(v.vph)} views an hour since it went up</div>
       <div class="meter"><i class="${x >= 2 ? 'hot' : ''}" style="width:${(v.views / max) * 100}%"></i></div></div></a>`;
   }).join('');
   const earn = e.applies
-    ? `<div class="money">${money(e.recent30.mid)} <small>typical · ${money(e.recent30.low)} to ${money(e.recent30.high)}</small></div>
-       <p class="muted">From views on videos uploaded in the last 30 days (${m.last30.uploads} uploads). ${esc(e.basis.split('. ').slice(1).join('. '))}</p>
-       ${e.lifetime ? `<p class="muted">All-time estimate: <b>${money(e.lifetime.low)} to ${money(e.lifetime.high)}</b> from ${compact(s.views)} total views.</p>` : ''}
-       ${d.verdict === 'unknown' ? '<p class="note">Only counts if the channel is monetized, which couldn’t be proven.</p>' : ''}`
+    ? `<div class="money">${money(e.recent30.mid)} <small>likely · could be ${money(e.recent30.low)} to ${money(e.recent30.high)}</small></div>
+       <p class="muted">Based on the ${m.last30.uploads} videos uploaded in the last 30 days. Older videos keep earning too, so the real monthly total is usually higher.</p>
+       ${e.lifetime ? `<p class="muted">Estimated all-time earnings: <b>${money(e.lifetime.low)} to ${money(e.lifetime.high)}</b> from ${compact(s.views)} total views.</p>` : ''}
+       ${d.verdict === 'unknown' ? '<p class="note">This only applies if the channel is monetized, which we couldn’t confirm.</p>' : ''}`
     : `<div class="money">$0 <small>from ads</small></div><p class="muted">The channel isn’t monetized, so it earns nothing from YouTube ads. It may still earn from sponsors.</p>`;
   return `
   <div class="verdict ${d.verdict}">${ICON[d.verdict]}<div><b>${LABEL[d.verdict]}</b><span>${esc(mon.detail)}</span></div></div>
@@ -127,27 +127,27 @@ function channelHtml(d) {
       <div class="tile"><b>${s.hidden ? 'Hidden' : compact(s.subscribers)}</b><span>Subscribers, ${subNote}</span></div>
       <div class="tile"><b>${compact(s.views)}</b><span>Total views (${full(s.views)})</span></div>
       <div class="tile"><b>${full(s.videos)}</b><span>Public videos</span></div>
-      <div class="tile"><b>${m.uploadsPerWeek ?? '—'}</b><span>Uploads a week, recently</span></div>
-      <div class="tile"><b>${compact(m.medianViewsLong)}</b><span>Typical views, long videos</span></div>
-      <div class="tile"><b>${compact(m.medianViewsShort)}</b><span>Typical views, Shorts</span></div>
-      <div class="tile"><b>${vphFmt(m.medianVphLong)}</b><span>Typical VPH, long videos</span></div>
-      <div class="tile"><b>${vphFmt(m.medianVphShort)}</b><span>Typical VPH, Shorts</span></div>
-      <div class="tile"><b>${vphFmt(m.recentVph)}</b><span>Views an hour across last 30 days’ uploads</span></div>
+      <div class="tile"><b>${m.uploadsPerWeek ?? '—'}</b><span>Videos a week, lately</span></div>
+      <div class="tile"><b>${compact(m.medianViewsLong)}</b><span>Usual views on a long video</span></div>
+      <div class="tile"><b>${compact(m.medianViewsShort)}</b><span>Usual views on a Short</span></div>
+      <div class="tile"><b>${vphFmt(m.medianVphLong)}</b><span>Usual views an hour, long videos</span></div>
+      <div class="tile"><b>${vphFmt(m.medianVphShort)}</b><span>Usual views an hour, Shorts</span></div>
+      <div class="tile"><b>${vphFmt(m.recentVph)}</b><span>Views an hour on this month’s uploads</span></div>
     </div>
     <div class="cols">
       <div><h2>Estimated earnings, last 30 days</h2>${earn}</div>
-      <div><h2>Why this verdict</h2><ul class="ev">${mon.evidence.map((x) => `<li><span>${esc(x.label)}</span><em>${esc(x.value)}</em></li>`).join('')}</ul>
+      <div><h2>Why we think so</h2><ul class="ev">${mon.evidence.map((x) => `<li><span>${esc(x.label)}</span><em>${esc(x.value)}</em></li>`).join('')}</ul>
         ${mon.notes.map((n) => `<p class="note">${esc(n)}</p>`).join('')}</div>
     </div>
     <details><summary>Best days and times to upload, from this channel’s results</summary>${timing(d)}</details>
     <details><summary>Latest ${Math.min(12, d.videos.length)} uploads and how each did</summary><div class="vids">${vids || '<p class="muted">No public uploads.</p>'}</div>
-      <p class="muted">“Typical” is the median of the last ${m.sample} uploads that are at least 3 days old. VPH is views per hour since upload. Shorts are identified ${esc(d.shortsMethod)}.</p></details>
+      <p class="muted">“Usual” is the middle result of the last ${m.sample} uploads that are at least 3 days old, so one viral hit doesn’t throw it off. Views an hour are counted from when each video went up.</p></details>
     <div class="acts">
       <button type="button" data-act="compare">Compare with other channels</button>
-      <button type="button" data-act="lab">Use its videos in the thumbnail lab</button>
+      <button type="button" data-act="lab">Use its videos in the Thumbnail lab</button>
       <button type="button" data-act="calc">Open in the calculator</button>
     </div>
-    <p class="muted">Checked ${new Date(d.checkedAt).toLocaleString()}.</p>
+    <p class="muted">Numbers as of ${new Date(d.checkedAt).toLocaleString()}.</p>
   </div>`;
 }
 
@@ -179,16 +179,16 @@ const ROWS = [
   ['Videos', (d) => full(d.stats.videos), (d) => d.stats.videos],
   ['Channel age', (d) => ((Date.now() - Date.parse(d.channel.created)) / 3.156e10).toFixed(1) + ' yrs', null],
   ['Uploads a week', (d) => d.summary.uploadsPerWeek ?? '—', (d) => d.summary.uploadsPerWeek],
-  ['Typical views, long', (d) => compact(d.summary.medianViewsLong), (d) => d.summary.medianViewsLong],
-  ['Typical views, Shorts', (d) => compact(d.summary.medianViewsShort), (d) => d.summary.medianViewsShort],
-  ['Typical VPH, long', (d) => vphFmt(d.summary.medianVphLong), (d) => d.summary.medianVphLong],
-  ['Typical VPH, Shorts', (d) => vphFmt(d.summary.medianVphShort), (d) => d.summary.medianVphShort],
+  ['Usual views, long videos', (d) => compact(d.summary.medianViewsLong), (d) => d.summary.medianViewsLong],
+  ['Usual views, Shorts', (d) => compact(d.summary.medianViewsShort), (d) => d.summary.medianViewsShort],
+  ['Usual views an hour, long', (d) => vphFmt(d.summary.medianVphLong), (d) => d.summary.medianVphLong],
+  ['Usual views an hour, Shorts', (d) => vphFmt(d.summary.medianVphShort), (d) => d.summary.medianVphShort],
   ['Views an hour, last 30 days’ uploads', (d) => vphFmt(d.summary.recentVph), (d) => d.summary.recentVph],
   ['Views per subscriber', (d) => (d.summary.medianViewsLong && d.stats.subscribers ? (d.summary.medianViewsLong / d.stats.subscribers * 100).toFixed(1) + '%' : '—'), (d) => (d.summary.medianViewsLong && d.stats.subscribers ? d.summary.medianViewsLong / d.stats.subscribers : null)],
   ['Like rate', (d) => pct(d.summary.likeRate), (d) => d.summary.likeRate],
   ['Uploads, last 30 days', (d) => d.summary.last30.uploads, (d) => d.summary.last30.uploads],
-  ['Est. earnings, 30 days', (d) => (d.earnings.applies ? money(d.earnings.recent30.mid) : '$0'), (d) => (d.earnings.applies ? d.earnings.recent30.mid : 0)],
-  ['Est. earnings, all time', (d) => (d.earnings.applies && d.earnings.lifetime ? `${money(d.earnings.lifetime.low)}–${money(d.earnings.lifetime.high)}` : d.earnings.applies ? '—' : '$0'), (d) => (d.earnings.applies && d.earnings.lifetime ? d.earnings.lifetime.mid : 0)],
+  ['Estimated earnings, 30 days', (d) => (d.earnings.applies ? money(d.earnings.recent30.mid) : '$0'), (d) => (d.earnings.applies ? d.earnings.recent30.mid : 0)],
+  ['Estimated earnings, all time', (d) => (d.earnings.applies && d.earnings.lifetime ? `${money(d.earnings.lifetime.low)}–${money(d.earnings.lifetime.high)}` : d.earnings.applies ? '—' : '$0'), (d) => (d.earnings.applies && d.earnings.lifetime ? d.earnings.lifetime.mid : 0)],
 ];
 
 function bars(title, list, val, fmt) {
@@ -215,14 +215,14 @@ $('compare-form').addEventListener('submit', (ev) => {
       return `<tr><td>${esc(name)}</td>${ok.map((d, i) => `<td class="${best != null && vals[i] === best && best > 0 ? 'best' : ''}">${show(d)}</td>`).join('')}</tr>`;
     }).join('');
     $('compare-out').innerHTML = `
-      ${bad.length ? `<div class="err">Skipped: ${esc(bad.join(' · '))}</div>` : ''}
+      ${bad.length ? `<div class="err">Couldn’t load: ${esc(bad.join(' · '))}</div>` : ''}
       <div class="scroll"><table class="cmp"><thead>${head}</thead><tbody>${body}</tbody></table></div>
-      <p class="muted">Highlighted: the leader in each row. “Typical” is the median of each channel’s recent uploads. Earnings are estimates.</p>
+      <p class="muted">The highlighted box in each row is the leader. “Usual” means a channel’s middle result across its recent uploads. Earnings are estimates.</p>
       <div class="bars">
-        ${bars('Typical views on a long video', ok, (d) => d.summary.medianViewsLong, compact)}
+        ${bars('Usual views on a long video', ok, (d) => d.summary.medianViewsLong, compact)}
         ${bars('Estimated earnings, last 30 days', ok, (d) => (d.earnings.applies ? d.earnings.recent30.mid : 0), money)}
         ${bars('Subscribers', ok, (d) => (d.stats.hidden ? 0 : d.stats.subscribers), compact)}
-        ${bars('Typical VPH on a long video', ok, (d) => d.summary.medianVphLong, vphFmt)}
+        ${bars('Usual views an hour on a long video', ok, (d) => d.summary.medianVphLong, vphFmt)}
         ${bars('Uploads a week', ok, (d) => d.summary.uploadsPerWeek, (v) => v ?? '—')}
       </div>`;
   });
@@ -246,18 +246,18 @@ $('video-form').addEventListener('submit', (ev) => {
       <div>
         <h2>${esc(v.title)}</h2>
         <p class="muted">${esc(c.name)} · <span class="pill ${c.verdict}">${LABEL[c.verdict]}</span> · ${ago(v.published)}${v.duration ? ' · ' + clock(v.duration) : ''}${v.isShort ? ' · Short' : ''}</p>
-        ${p.multiple != null ? `<div class="big-x">${p.multiple}×</div><p>the views of this channel’s typical ${kind} (${compact(p.channelMedian)}).${p.rank ? ` It ranks <b>#${p.rank} of ${p.of}</b> among the channel’s recent ${kind}s.` : ''}</p>` : '<p class="muted">Not enough recent uploads on this channel to compare.</p>'}
+        ${p.multiple != null ? `<div class="big-x">${p.multiple}×</div><p>the views this channel usually gets on a ${kind} (${compact(p.channelMedian)}).${p.rank ? ` It’s their <b>#${p.rank} of ${p.of}</b> most-viewed recent ${kind}s.` : ''}</p>` : '<p class="muted">This channel hasn’t uploaded enough recently to compare.</p>'}
         ${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}
       </div>
     </div>
     <div class="tiles">
       <div class="tile"><b>${compact(s.views)}</b><span>Views (${full(s.views)})</span></div>
-      <div class="tile"><b>${vphFmt(s.vph)}</b><span>VPH since upload${p.vphMultiple != null ? ` · <b>${p.vphMultiple}×</b> their typical ${vphFmt(p.channelVph)}` : ''}</span><span style="display:block;margin-top:4px">${p.vphMultiple != null ? `Compared with ${esc(p.vphBasis)}.` : 'Not compared: too few of their recent videos are this age, and VPH depends heavily on age.'}</span></div>
-      <div class="tile"><b>${s.liveVph != null ? vphFmt(s.liveVph) : '—'}</b><span>${s.liveVph != null ? `VPH right now, over the last ${s.liveMinutes} min` : 'VPH right now: check again in 10+ minutes to measure'}</span></div>
+      <div class="tile"><b>${vphFmt(s.vph)}</b><span>Views an hour since it went up${p.vphMultiple != null ? ` · <b>${p.vphMultiple}×</b> their usual ${vphFmt(p.channelVph)}` : ''}</span><span style="display:block;margin-top:4px">${p.vphMultiple != null ? `Compared with ${esc(p.vphBasis)}.` : 'Not compared: views slow down as videos get older, and they don’t have enough recent videos of the same age.'}</span></div>
+      <div class="tile"><b>${s.liveVph != null ? vphFmt(s.liveVph) : '—'}</b><span>${s.liveVph != null ? `Views an hour right now (last ${s.liveMinutes} min)` : 'Views an hour right now: check this video again in 10 minutes or more to see it'}</span></div>
       <div class="tile"><b>${compact(s.viewsPerDay)}</b><span>Views a day, on average</span></div>
       <div class="tile"><b>${compact(s.likes)}</b><span>Likes · ${pct(s.likeRate)} of viewers</span></div>
       <div class="tile"><b>${compact(s.comments)}</b><span>Comments · ${pct(s.commentRate)}</span></div>
-      <div class="tile"><b>${e.applies ? money(e.mid) : '$0'}</b><span>${e.applies ? `Est. earned so far (${money(e.low)}–${money(e.high)})` : 'From ads: channel not monetized'}</span></div>
+      <div class="tile"><b>${e.applies ? money(e.mid) : '$0'}</b><span>${e.applies ? `Likely earned so far (${money(e.low)} to ${money(e.high)})` : 'From ads, because the channel isn’t monetized'}</span></div>
     </div>
     <div class="cols">
       <div><h2>Title, tags and description</h2>
@@ -280,7 +280,7 @@ $('video-form').addEventListener('submit', (ev) => {
           <p class="muted">From the ${d.comments.sampled} most relevant comments.</p>`}
       </div>
     </div>
-    <p class="note">Thumbnail and title tests (YouTube’s Test &amp; Compare) and click-through rate are private to the channel owner, so no outside tool can show them. To see how a thumbnail looks against yours, use the thumbnail lab.</p>
+    <p class="note">Thumbnail and title tests, and how many people click, are only visible to the channel’s owner, so no outside tool can show them. To see how a thumbnail looks next to yours, use the Thumbnail lab.</p>
     <div class="acts">
       <button type="button" data-act="outliers">Find outliers like this video</button>
       <button type="button" data-act="lab">Put this video next to my thumbnails</button>
@@ -322,7 +322,7 @@ $('o-form').addEventListener('submit', (ev) => {
     if (!params.video) return $('o-video').focus();
   }
   if (oMode === 'topic' && !params.q) return $('o-q').focus();
-  busy($('o-form'), $('o-out'), 'Searching and scoring videos…', async () => {
+  busy($('o-form'), $('o-out'), 'Looking for videos that beat their channel’s usual views…', async () => {
     const d = await api('/api/outliers', params);
     if (oMode === 'video' && !$('o-q').value) $('o-q').value = d.query;
     const head = d.mode === 'trending' ? `Trending in ${esc(d.region)}` : `Results for “${esc(d.query)}”${d.seed ? ` (from “${esc(d.seed.title)}”)` : ''}`;
@@ -334,13 +334,13 @@ $('o-form').addEventListener('submit', (ev) => {
         </a>
         <a class="t" href="https://www.youtube.com/watch?v=${esc(r.id)}" target="_blank" rel="noopener">${esc(r.title)}</a>
         <div class="muted">${esc(r.channel.name)} · ${r.channel.subscribers != null ? compact(r.channel.subscribers) + ' subs' : 'subs hidden'}</div>
-        <div class="muted">${compact(r.views)} views · ${vphFmt(r.vph)} VPH · ${ago(r.published)}</div>
+        <div class="muted">${compact(r.views)} views · ${vphFmt(r.vph)} views an hour · ${ago(r.published)}</div>
         <div class="muted">Channel average ${compact(r.channel.avgViews)} views a video</div>
       </div>`).join('');
     const words = titleWords(d.results.filter((r) => (r.score || 0) >= 2), d.query);
     $('o-out').innerHTML = `<h2 style="margin-top:28px">${head}</h2>
       ${words.length ? `<div class="card"><h3>Words that keep showing up in these outlier titles</h3><div class="chips" id="o-words">${words.map(([w, n]) => `<button type="button" class="chip" data-word="${esc(w)}">${esc(w)}<small>${n}</small></button>`).join('')}</div><p class="muted">Click a word to search outliers for it.</p></div>` : ''}
-      <p class="muted">${d.results.length} videos, highest score first. Score = views ÷ the channel’s average views per video.</p>
+      <p class="muted">${d.results.length} videos, biggest hits first. The number on each thumbnail is how many times more views it got than that channel’s average video.</p>
       ${cards ? `<div class="ogrid">${cards}</div>` : '<p class="note">Nothing matched. Try a longer period, a lower minimum score, or broader words.</p>'}`;
   });
 });

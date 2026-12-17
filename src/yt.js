@@ -13,25 +13,25 @@ export const RPM = {
 };
 
 async function api(path, params, key, fetchFn) {
-  if (!key) throw new CheckError('The YouTube API key is not set up on this site yet.', 500);
+  if (!key) throw new CheckError('This site isn’t fully set up yet. Let the person who shared it with you know.', 500);
   const url = API + path + '?' + new URLSearchParams(params);
   let res;
   try {
     res = await fetchFn(url, { headers: { 'X-goog-api-key': key, Accept: 'application/json' } });
   } catch (e) {
-    throw new CheckError(`Could not reach the YouTube API (${e.message}).`, 502);
+    throw new CheckError('Couldn’t reach YouTube. Check your internet connection and try again.', 502);
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const reason = data?.error?.errors?.[0]?.reason || '';
     if (/quota/i.test(reason)) {
-      throw new CheckError('The daily YouTube API limit has been reached. It resets at midnight Pacific time.', 429);
+      throw new CheckError('This site has used up today’s YouTube lookups. It resets every day around midnight US Pacific time, so try again later.', 429);
     }
     if (/keyInvalid|API_KEY|forbidden|accessNotConfigured/i.test(reason + ' ' + (data?.error?.message || ''))) {
-      throw new CheckError('The YouTube API key is invalid or the YouTube Data API is not enabled for it.', 500);
+      throw new CheckError('This site can’t connect to YouTube right now. Let the person who shared it with you know.', 500);
     }
     if (res.status === 404 && path === 'playlistItems') return { items: [], missing: true };
-    throw new CheckError(`The YouTube API returned an error (HTTP ${res.status}).`, 502);
+    throw new CheckError('YouTube didn’t answer properly. Try again in a minute.', 502);
   }
   return data;
 }
@@ -60,7 +60,7 @@ async function resolveChannelId(input, key, fetchFn) {
   if (input.kind === 'video') {
     const d = await api('videos', { part: 'snippet', id: input.id }, key, fetchFn);
     const v = d.items?.[0];
-    if (!v) throw new CheckError('YouTube says this video does not exist or is private.', 404);
+    if (!v) throw new CheckError('Couldn’t find that video. It may be private or deleted.', 404);
     return v.snippet.channelId;
   }
   const path = new URL(input.url).pathname;
@@ -73,7 +73,7 @@ async function resolveChannelId(input, key, fetchFn) {
   // /c/ custom URLs and old vanity URLs have no API lookup: read the channel ID from the page.
   const page = await scrapeChannel(input.url, fetchFn).catch(() => null);
   if (page?.id) return page.id;
-  throw new CheckError("Couldn't find this channel. Check the link, or paste a link to one of its videos.", 404);
+  throw new CheckError('Couldn’t find that channel. Check the link, or paste a link to one of its videos instead.', 404);
 }
 
 // ---- Channel analysis --------------------------------------------------------
@@ -173,7 +173,7 @@ function earnings(stats, summary, verdict) {
     lifetime,
     rpm: RPM,
     basis:
-      'Views on videos published in the last 30 days, times typical creator pay per 1,000 views. Older videos also keep earning, so real monthly income is usually higher than the 30-day figure.',
+      'Based on views of the videos uploaded in the last 30 days and typical YouTube pay. Older videos keep earning too, so the real monthly total is usually higher.',
   };
 }
 
@@ -182,42 +182,42 @@ function monetization(stats, scraped, madeForKids) {
   const evidence = [];
   const notes = [];
   let verdict = 'unknown';
-  let detail = 'No public proof either way.';
+  let detail = 'We couldn’t find proof either way.';
 
   const subs = stats.hidden ? null : stats.subscribers;
   evidence.push({
-    label: 'Subscribers (500 needed to join, 1,000 for ad revenue)',
+    label: 'Subscribers (channels need 500 to join, 1,000 to earn from ads)',
     value: stats.hidden ? 'hidden by the channel' : subs.toLocaleString('en-US'),
   });
   if (scraped.error) {
-    evidence.push({ label: 'Channel page proof (flag, Join button)', value: 'couldn’t load: ' + scraped.error });
+    evidence.push({ label: 'Channel page check', value: 'couldn’t load, try again later' });
   } else {
-    evidence.push({ label: "YouTube's monetization flag on the channel page", value: scraped.flag ?? 'not present' });
-    evidence.push({ label: 'Channel memberships “Join” button (Partner Program only)', value: scraped.joinButton ? 'found' : 'none found' });
-    evidence.push({ label: 'Channel “Store” tab (YouTube Shopping)', value: scraped.store ? 'found' : 'none found' });
+    evidence.push({ label: 'YouTube’s own “monetized” label', value: scraped.flag === 'true' ? 'yes' : scraped.flag === 'false' ? 'no' : 'not shown' });
+    evidence.push({ label: '“Join” button for paid memberships (monetized channels only)', value: scraped.joinButton ? 'yes' : 'no' });
+    evidence.push({ label: '“Store” tab for merch', value: scraped.store ? 'yes' : 'no' });
   }
 
   if (scraped.flag === 'true' || scraped.flag === 'false') {
     verdict = scraped.flag === 'true' ? 'monetized' : 'not_monetized';
-    detail = "Decided by YouTube's own monetization flag.";
+    detail = 'YouTube itself labels this channel this way.';
   } else if (scraped.joinButton) {
     verdict = 'monetized';
-    detail = 'Proof: the channel offers memberships, which only Partner Program channels can.';
+    detail = 'This channel has a “Join” button for paid memberships, and YouTube only gives that to monetized channels.';
     if (subs != null && subs < 1000) {
-      detail += ' With under 1,000 subscribers it is in the fan-funding tier and does not earn ad revenue.';
+      detail += ' With under 1,000 subscribers, it earns from memberships but not from ads yet.';
     }
   } else if (subs != null && subs < 500) {
     verdict = 'not_monetized';
-    detail = 'Proof: under 500 subscribers, below the minimum to join the YouTube Partner Program.';
+    detail = 'This channel has under 500 subscribers, and YouTube requires at least 500 before a channel can earn money.';
   } else if (subs != null && subs < 1000) {
     verdict = 'not_monetized';
-    detail = 'Proof: under 1,000 subscribers, so it cannot earn ad revenue. It may still be in the fan-funding tier.';
+    detail = 'This channel has under 1,000 subscribers, so it can’t earn from ads yet. It might earn a little from memberships or Super Thanks.';
   } else {
-    notes.push('Above the subscriber minimum but no public proof found. Many monetized channels don’t offer memberships, so this can’t be decided from outside.');
+    notes.push('This channel is big enough to be monetized, but nothing public proves it. Lots of monetized channels don’t offer memberships, so the honest answer is “we can’t tell”.');
   }
-  if (madeForKids) notes.push('This channel is set as made for kids: memberships are unavailable there, and ads are limited.');
+  if (madeForKids) notes.push('This channel is marked as made for kids, so it can’t offer memberships and shows fewer ads.');
   if (verdict === 'not_monetized' && subs != null && subs < 1000) {
-    notes.push('Rare exception: a channel that was monetized and later fell below the minimum can stay in the program.');
+    notes.push('Rare exception: a channel that was monetized before and then lost subscribers can stay monetized.');
   }
   return { verdict, detail, evidence, notes };
 }
@@ -227,7 +227,7 @@ export async function analyzeChannel(raw, key, fetchFn = fetch, given = null) {
   const id = await resolveChannelId(input, key, fetchFn);
   const d = await api('channels', { part: 'snippet,statistics,contentDetails,status', id }, key, fetchFn);
   const c = d.items?.[0];
-  if (!c) throw new CheckError('YouTube says this channel does not exist.', 404);
+  if (!c) throw new CheckError('Couldn’t find that channel. Check the link and try again.', 404);
 
   const stats = {
     subscribers: num(c.statistics.subscriberCount),
@@ -266,10 +266,10 @@ export async function analyzeChannel(raw, key, fetchFn = fetch, given = null) {
 
 export async function analyzeVideo(raw, key, fetchFn = fetch) {
   const input = parseInput(raw);
-  if (input.kind !== 'video') throw new CheckError('Paste a link to a video or a Short, not a channel.');
+  if (input.kind !== 'video') throw new CheckError('This needs a video or Short link, not a channel link.');
   const d = await api('videos', { part: 'snippet,statistics,contentDetails,status,liveStreamingDetails', id: input.id }, key, fetchFn);
   const v = d.items?.[0];
-  if (!v) throw new CheckError('YouTube says this video does not exist or is private.', 404);
+  if (!v) throw new CheckError('Couldn’t find that video. It may be private or deleted.', 404);
 
   const [channel, talk] = await Promise.all([
     analyzeChannel(null, key, fetchFn, { kind: 'channel', url: `https://www.youtube.com/channel/${v.snippet.channelId}` }),
@@ -330,12 +330,12 @@ export async function analyzeVideo(raw, key, fetchFn = fetch) {
       channelVph: baseVph,
       vphMultiple: baseVph ? Math.round((vph / baseVph) * 100) / 100 : null,
       vphBasis: fair
-        ? `${similar.length} of their videos of a similar age`
+        ? `${similar.length} of their videos that are about the same age`
         : null,
       multiple: base ? Math.round((views / base) * 100) / 100 : null,
       rank,
       of: peers.length,
-      note: ageDays < 3 ? 'This video is under 3 days old, so it is still gathering views; compare again later.' : null,
+      note: ageDays < 3 ? 'This video is less than 3 days old and still picking up views, so check back in a few days for a fairer picture.' : null,
     },
     earnings: {
       applies: channel.verdict !== 'not_monetized',
@@ -400,7 +400,7 @@ export async function findOutliers(opts, key, fetchFn = fetch) {
     if (input.kind !== 'video') throw new CheckError('Paste a link to a video or a Short.');
     const d = await api('videos', { part: 'snippet', id: input.id }, key, fetchFn);
     const v = d.items?.[0];
-    if (!v) throw new CheckError('YouTube says this video does not exist or is private.', 404);
+    if (!v) throw new CheckError('Couldn’t find that video. It may be private or deleted.', 404);
     seed = { id: v.id, title: v.snippet.title, categoryId: v.snippet.categoryId };
     if (!query) query = titleQuery(v.snippet.title) || v.snippet.title;
   }
@@ -411,7 +411,7 @@ export async function findOutliers(opts, key, fetchFn = fetch) {
     const d = await api('videos', params, key, fetchFn);
     ids = (d.items || []).map((i) => i.id);
   } else {
-    if (!query) throw new CheckError('Type a topic to search for.');
+    if (!query) throw new CheckError('Type a topic to search for, for example “budget cameras”.');
     const params = { part: 'id', type: 'video', q: query, maxResults: 50, regionCode: region, relevanceLanguage: opts.lang || 'en', order: opts.order === 'views' ? 'viewCount' : 'relevance' };
     if (days) params.publishedAfter = new Date(Date.now() - days * DAY).toISOString();
     if (format === 'short') params.videoDuration = 'short'; // under 4 minutes
@@ -473,7 +473,7 @@ export async function channelCounts(raw, key, fetchFn = fetch) {
   const id = await resolveChannelId(input, key, fetchFn);
   const d = await api('channels', { part: 'snippet,statistics', id }, key, fetchFn);
   const c = d.items?.[0];
-  if (!c) throw new CheckError('YouTube says this channel does not exist.', 404);
+  if (!c) throw new CheckError('Couldn’t find that channel. Check the link and try again.', 404);
   const subs = c.statistics.hiddenSubscriberCount ? null : num(c.statistics.subscriberCount);
   return {
     ok: true,
@@ -491,10 +491,10 @@ export async function channelCounts(raw, key, fetchFn = fetch) {
 // Likes, views and live viewers for one video or live stream (one API unit).
 export async function videoCounts(raw, key, fetchFn = fetch) {
   const input = parseInput(raw);
-  if (input.kind !== 'video') throw new CheckError('Paste a link to your live stream or video, not a channel.');
+  if (input.kind !== 'video') throw new CheckError('This needs your live stream or video link, not your channel link.');
   const d = await api('videos', { part: 'snippet,statistics,liveStreamingDetails', id: input.id }, key, fetchFn);
   const v = d.items?.[0];
-  if (!v) throw new CheckError('YouTube says this video does not exist or is private.', 404);
+  if (!v) throw new CheckError('Couldn’t find that video. It may be private or deleted.', 404);
   const live = v.liveStreamingDetails || null;
   return {
     ok: true,

@@ -26,7 +26,7 @@ export class CheckError extends Error {
 
 export function parseInput(raw) {
   const s = String(raw || '').trim();
-  if (!s) throw new CheckError('Paste a YouTube video or channel link.');
+  if (!s) throw new CheckError('Paste a YouTube link first.');
   if (CHANNEL_ID.test(s)) return { kind: 'channel', url: `https://www.youtube.com/channel/${s}` };
   if (/^@[\w.\-·]{3,}$/u.test(s)) return { kind: 'channel', url: `https://www.youtube.com/${encodeURI(s)}` };
   if (VIDEO_ID.test(s) && !/^@/.test(s)) return { kind: 'video', id: s };
@@ -35,17 +35,17 @@ export function parseInput(raw) {
   try {
     u = new URL(/^https?:\/\//i.test(s) ? s : `https://${s}`);
   } catch {
-    throw new CheckError("That doesn't look like a link.");
+    throw new CheckError("That doesn't look like a YouTube link. Try copying it again from YouTube.");
   }
   const host = u.hostname.toLowerCase().replace(/^(www|m|music)\./, '');
   const parts = u.pathname.split('/').filter(Boolean);
 
   if (host === 'youtu.be') {
     if (parts[0] && VIDEO_ID.test(parts[0])) return { kind: 'video', id: parts[0] };
-    throw new CheckError('This youtu.be link has no video ID.');
+    throw new CheckError('That youtu.be link looks incomplete. Try copying it again.');
   }
   if (host !== 'youtube.com' && host !== 'youtube-nocookie.com') {
-    throw new CheckError('Only youtube.com and youtu.be links are supported.');
+    throw new CheckError('That isn’t a YouTube link. Paste a link from youtube.com or youtu.be.');
   }
 
   const v = u.searchParams.get('v');
@@ -66,13 +66,13 @@ export function parseInput(raw) {
   if (parts.length === 1 && /^[\w-]+$/.test(parts[0]) && !['feed', 'results', 'playlist', 'watch'].includes(parts[0])) {
     return { kind: 'channel', url: `https://www.youtube.com/${parts[0]}` };
   }
-  throw new CheckError('Paste a link to a video, a Short, or a channel (for example youtube.com/@name).');
+  throw new CheckError('Paste a link to a video, a Short or a channel, for example youtube.com/@name.');
 }
 
 // ---- Fetching ---------------------------------------------------------------
 
 const RATE_LIMITED =
-  'YouTube is briefly limiting requests from the checker’s server. Wait a few minutes and try again.';
+  'YouTube is busy right now. Wait a few minutes and try again.';
 
 async function fetchWithRetry(url, fetchFn, headers) {
   let res;
@@ -80,7 +80,7 @@ async function fetchWithRetry(url, fetchFn, headers) {
     try {
       res = await fetchFn(url, { headers, redirect: 'follow' });
     } catch (e) {
-      throw new CheckError(`Could not reach YouTube (${e.message}).`, 502);
+      throw new CheckError('Couldn’t reach YouTube. Check your internet connection and try again.', 502);
     }
     if (res.status !== 429 && !/google\.com\/sorry/.test(res.url || '')) return res;
     if (attempt === 0) await new Promise((r) => setTimeout(r, 1500));
@@ -90,14 +90,14 @@ async function fetchWithRetry(url, fetchFn, headers) {
 
 async function getPage(url, fetchFn) {
   const res = await fetchWithRetry(url, fetchFn, HEADERS);
-  if (res.status === 404) throw new CheckError('YouTube says this page does not exist.', 404);
-  if (!res.ok) throw new CheckError(`YouTube answered with an error (HTTP ${res.status}). Try again in a minute.`, 502);
+  if (res.status === 404) throw new CheckError('YouTube can’t find that page. Check the link and try again.', 404);
+  if (!res.ok) throw new CheckError('YouTube didn’t answer properly. Try again in a minute.', 502);
   const html = await res.text();
   if (/consent\.youtube\.com/.test(res.url || '')) {
-    throw new CheckError('YouTube showed a cookie-consent page instead of the channel. Try again.', 502);
+    throw new CheckError('YouTube didn’t show the channel page this time. Try again.', 502);
   }
   if (/Sign in to confirm you(?:’|')re not a bot/.test(html) || /"status":"LOGIN_REQUIRED".{0,200}bot/.test(html)) {
-    throw new CheckError('YouTube asked for a bot check, so the result could not be read. Try again later.', 503);
+    throw new CheckError('YouTube is busy right now. Wait a few minutes and try again.', 503);
   }
   return html;
 }

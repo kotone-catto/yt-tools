@@ -110,7 +110,7 @@ test('blocked channel page still returns stats', async () => {
 });
 
 test('unknown handle gives a clear error', async () => {
-  await assert.rejects(analyzeChannel('@nobody', 'k', fakeYouTube({ pageStatus: 404 })), /Couldn't find this channel/);
+  await assert.rejects(analyzeChannel('@nobody', 'k', fakeYouTube({ pageStatus: 404 })), /find that channel/);
 });
 
 test('video performance against the channel median', async () => {
@@ -123,7 +123,7 @@ test('video performance against the channel median', async () => {
 });
 
 test('missing key gives a setup message', async () => {
-  await assert.rejects(analyzeChannel('@test', undefined, fakeYouTube()), /API key is not set up/);
+  await assert.rejects(analyzeChannel('@test', undefined, fakeYouTube()), /isn’t fully set up/);
 });
 
 test('outliers rank videos by views over channel average', async () => {
@@ -180,5 +180,5 @@ test('like counts for a video', async () => {
   const r = await videoCounts('https://youtu.be/bbbbbbbbbbb', 'k', fakeYouTube());
   assert.equal(r.likes, 1000);
   assert.equal(r.views, 20000);
-  await assert.rejects(videoCounts('@test', 'k', fakeYouTube()), /not a channel/);
+  await assert.rejects(videoCounts('@test', 'k', fakeYouTube()), /not your channel/);
 });
