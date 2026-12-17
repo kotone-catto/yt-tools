@@ -1453,12 +1453,28 @@ const liquid = (() => {
 { const pick = $('glass-style');
   pick.value = document.documentElement.dataset.glass || 'liquid';
   if (pick.value === 'liquid') liquid.start();
+  const use = (g) => { pick.value = g; document.documentElement.dataset.glass = g; g === 'liquid' ? liquid.start() : liquid.stop(); };
   pick.addEventListener('change', () => {
     const g = pick.value;
-    document.documentElement.dataset.glass = g;
-    g === 'liquid' ? liquid.start() : liquid.stop();
-    try { g === 'liquid' ? localStorage.removeItem('ytt-glass') : localStorage.setItem('ytt-glass', g); } catch {}
-  }); }
+    use(g);
+    // Picking Liquid by hand means "keep it", even on a device where it was switched off for being slow.
+    try { g === 'liquid' ? localStorage.setItem('ytt-glass-keep', '1') : localStorage.removeItem('ytt-glass-keep'); g === 'liquid' ? localStorage.removeItem('ytt-glass') : localStorage.setItem('ytt-glass', g); } catch {}
+  });
+  // Lag guard: watch the frame rate while the visitor scrolls. If Liquid can't stay smooth on this device,
+  // switch to Clear (looks almost the same, much lighter) and remember it for this browser only.
+  let kept = false; try { kept = localStorage.getItem('ytt-glass-keep') === '1'; } catch {}
+  if (liquid.ok && pick.value === 'liquid' && !kept) {
+    let frames = 0, slow = 0, last = 0, raf = 0, idle;
+    const tick = (t) => { if (last) { frames++; if (t - last > 28) slow++; } last = t; raf = requestAnimationFrame(tick); };
+    const done = () => { removeEventListener('scroll', watch); cancelAnimationFrame(raf); };
+    const watch = () => {
+      if (!raf) raf = requestAnimationFrame(tick);
+      clearTimeout(idle); idle = setTimeout(() => { cancelAnimationFrame(raf); raf = 0; last = 0;
+        if (frames >= 90) { if (slow / frames > 0.3 && pick.value === 'liquid') { use('clear'); try { localStorage.setItem('ytt-glass', 'clear'); } catch {} } done(); }
+      }, 200);
+    };
+    addEventListener('scroll', watch, { passive: true });
+  } }
 fetch('/api/config').then((r) => r.json()).then((c) => {
   if (!c.ok) return;
   $('site-name').textContent = c.name;
