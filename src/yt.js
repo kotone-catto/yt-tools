@@ -441,7 +441,7 @@ async function videoComments(id, key, fetchFn) {
 // An outlier is a video with far more views than its channel usually gets.
 // Score = video views ÷ the channel's average views per video (lifetime views ÷ video count).
 
-const PERIODS = { '7d': 7, '30d': 30, '90d': 90, '1y': 365, any: null };
+const PERIODS = { '7d': 7, '10d': 10, '20d': 20, '30d': 30, '90d': 90, '1y': 365, any: null };
 
 // Turns a video title into search words: drops hashtags, emoji, punctuation and filler.
 function titleQuery(title) {

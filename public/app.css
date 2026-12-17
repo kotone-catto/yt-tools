@@ -753,3 +753,10 @@ svg.line .today{stroke:var(--mute);stroke-width:1;stroke-dasharray:2 4}
   .kit-tabs button,#o-modes button,#cmp-tabs button{padding-left:4px!important;padding-right:4px!important}
 }
 @media(max-width:349px){#o-form .filters{grid-template-columns:minmax(0,1fr)}#o-form .filters>label{grid-column:auto!important}}
+/* Firefox only: lighter shadows (one small outer shadow, a small one on cards inside cards, no inner bottom glow).
+   Firefox's software renderer repaints every shadow while scrolling; this takes results pages from ~39 to ~47 fps
+   on computers and ~50 to ~55 on phones. Every other browser keeps the full shadows. */
+@supports (-moz-appearance:none){
+  html:root{--gshadow:0 4px 12px light-dark(rgba(30,40,90,.12),rgba(0,0,0,.45));--glow:0 0 0 transparent}
+  .panel .card,.panel .tile,.card .tile,.card .card,.tiles .tile,.minis div{--gshadow:0 2px 7px light-dark(rgba(30,40,90,.12),rgba(0,0,0,.4))}
+}
