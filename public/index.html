@@ -70,6 +70,7 @@
   <div id="cmp-top" hidden>
     <form class="ask" id="top-form">
       <input id="top-q" type="text" autocomplete="off" placeholder="A niche, e.g. budget camera reviews" aria-label="Niche">
+      <select id="top-region" aria-label="Country"></select>
       <button type="submit">Find channels</button>
     </form>
     <div id="top-out" aria-live="polite"></div>
@@ -120,6 +121,7 @@
     <button type="button" data-kwmode="titles">Compare titles</button>
     <button type="button" data-kwmode="rank">Rank tracker</button>
   </div>
+  <label class="country-pick" id="kw-country">Country <select id="kw-region" aria-label="Country for keyword results"></select></label>
   <div id="kw-explore">
   <form class="ask" id="kw-form">
     <input id="kw-q" type="text" autocomplete="off" placeholder="A topic, for example budget camera" aria-label="Topic or keyword">

@@ -7,10 +7,15 @@ const API = 'https://www.googleapis.com/youtube/v3/';
 
 const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 100);
 const code2 = (s, d) => (/^[a-z]{2}$/i.test(s || '') ? s.toLowerCase() : d);
+// Country for YouTube searches: a two-letter code, or WW for worldwide (no country filter).
+const regionOf = (r) => (r === 'WW' ? 'WW' : /^[A-Z]{2}$/.test(r || '') ? r : 'US');
+const inRegion = (region) => (region === 'WW' ? {} : { regionCode: region });
+// Country for search suggestions: worldwide leaves it out.
+const glOf = (g) => (String(g || '').toUpperCase() === 'WW' ? '' : code2(g, 'us'));
 
 // YouTube's own search suggestions (the list that drops down as you type), free and public.
 async function suggestOnce(q, hl, gl, fetchFn) {
-  const url = `https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=${hl}&gl=${gl}&q=${encodeURIComponent(q)}`;
+  const url = `https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=${hl}${gl ? `&gl=${gl}` : ''}&q=${encodeURIComponent(q)}`;
   try {
     const r = await fetchFn(url, { headers: { 'User-Agent': UA, Accept: 'application/json' } });
     if (!r.ok) return [];
@@ -28,7 +33,7 @@ const MODIFIERS = [['', ''], ['how to ', ''], ['best ', ''], ['', ' for beginner
 export async function suggestKeywords(raw, opts = {}, fetchFn = fetch) {
   const q = clean(raw).toLowerCase();
   if (q.length < 2) throw new CheckError('Type a topic or keyword, for example “budget camera”.');
-  const hl = code2(opts.hl, 'en'), gl = code2(opts.gl, 'us');
+  const hl = code2(opts.hl, 'en'), gl = glOf(opts.gl);
   const lists = await Promise.all(MODIFIERS.map(([a, b]) => suggestOnce(a + q + b, hl, gl, fetchFn)));
   const seen = new Map();
   lists.forEach((list, li) => list.forEach((s, i) => {
@@ -62,8 +67,8 @@ const median = (a) => { const s = [...a].sort((x, y) => x - y); const h = s.leng
 export async function keywordCompetition(raw, opts = {}, key, fetchFn = fetch) {
   const q = clean(raw);
   if (q.length < 2) throw new CheckError('Type a keyword to check.');
-  const region = /^[A-Z]{2}$/.test(opts.region || '') ? opts.region : 'US';
-  const s = await api('search', { part: 'id', type: 'video', q, maxResults: 15, regionCode: region, order: 'relevance' }, key, fetchFn);
+  const region = regionOf(opts.region);
+  const s = await api('search', { part: 'id', type: 'video', q, maxResults: 15, ...inRegion(region), order: 'relevance' }, key, fetchFn);
   const ids = (s.items || []).map((i) => i.id?.videoId).filter(Boolean);
   if (!ids.length) return { ok: true, query: q, level: 'low', results: 0, note: 'Hardly anyone has made a video on this yet.', top: [] };
   const v = await api('videos', { part: 'snippet,statistics', id: ids.join(',') }, key, fetchFn);
@@ -112,7 +117,7 @@ export async function keywordCompetition(raw, opts = {}, key, fetchFn = fetch) {
 export async function keywordPopularity(raw, opts = {}, fetchFn = fetch) {
   const q = clean(raw).toLowerCase();
   if (q.length < 2) throw new CheckError('Type a keyword.');
-  const hl = code2(opts.hl, 'en'), gl = code2(opts.gl, 'us');
+  const hl = code2(opts.hl, 'en'), gl = glOf(opts.gl);
   // Try a handful of prefix lengths: a few letters, then each word boundary, then the full phrase.
   const cuts = new Set([2, 3, 4, 6, 8].filter((n) => n < q.length));
   [...q.matchAll(/ /g)].forEach((m) => { cuts.add(m.index); cuts.add(m.index + 2); });
@@ -153,9 +158,9 @@ export async function rankTracker(rawQ, rawTarget, opts = {}, key, fetchFn = fet
   const q = clean(rawQ);
   if (q.length < 2) throw new CheckError('Type the keyword to check.');
   const target = parseInput(rawTarget);
-  const region = /^[A-Z]{2}$/.test(opts.region || '') ? opts.region : 'US';
+  const region = regionOf(opts.region);
   const channelId = target.kind === 'video' ? null : await resolveChannelId(target, key, fetchFn);
-  const s = await api('search', { part: 'snippet', type: 'video', q, maxResults: 50, regionCode: region, order: 'relevance' }, key, fetchFn);
+  const s = await api('search', { part: 'snippet', type: 'video', q, maxResults: 50, ...inRegion(region), order: 'relevance' }, key, fetchFn);
   const items = (s.items || []).map((it, i) => ({ pos: i + 1, id: it.id?.videoId, title: it.snippet.title, channel: it.snippet.channelTitle, channelId: it.snippet.channelId, thumb: (it.snippet.thumbnails?.medium || {}).url || null }));
   const mine = items.filter((it) => (target.kind === 'video' ? it.id === target.id : it.channelId === channelId));
   // SEO gap: compare the video with the top 10 for this keyword.
@@ -190,8 +195,8 @@ export async function rankTracker(rawQ, rawTarget, opts = {}, key, fetchFn = fet
 export async function topChannels(rawQ, opts = {}, key, fetchFn = fetch) {
   const q = clean(rawQ);
   if (q.length < 2) throw new CheckError('Type a topic, for example “budget camera”.');
-  const region = /^[A-Z]{2}$/.test(opts.region || '') ? opts.region : 'US';
-  const s = await api('search', { part: 'id', type: 'channel', q, maxResults: 25, regionCode: region }, key, fetchFn);
+  const region = regionOf(opts.region);
+  const s = await api('search', { part: 'id', type: 'channel', q, maxResults: 25, ...inRegion(region) }, key, fetchFn);
   const ids = (s.items || []).map((i) => i.id?.channelId).filter(Boolean);
   if (!ids.length) return { ok: true, query: q, channels: [] };
   const c = await api('channels', { part: 'snippet,statistics', id: ids.join(',') }, key, fetchFn);
@@ -209,8 +214,8 @@ export async function searchYouTube(rawQ, opts = {}, key, fetchFn = fetch) {
   const q = clean(rawQ);
   if (q.length < 2) throw new CheckError('Type at least two letters to search.');
   const type = ['channel', 'video'].includes(opts.type) ? opts.type : 'channel,video';
-  const region = /^[A-Z]{2}$/.test(opts.region || '') ? opts.region : 'US';
-  const s = await api('search', { part: 'snippet', q, type, maxResults: 12, regionCode: region }, key, fetchFn);
+  const region = regionOf(opts.region);
+  const s = await api('search', { part: 'snippet', q, type, maxResults: 12, ...inRegion(region) }, key, fetchFn);
   const items = s.items || [];
   const chIds = items.filter((i) => i.id.kind === 'youtube#channel').map((i) => i.id.channelId);
   const vIds = items.filter((i) => i.id.kind === 'youtube#video').map((i) => i.id.videoId);

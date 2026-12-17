@@ -387,3 +387,17 @@ test('worldwide: trending merges big countries, search drops the country filter'
   await findOutliers({ mode: 'topic', q: 'cats', region: 'WW', min: '0' }, 'k', f);
   assert.ok(seen.includes('search:-:-'));
 });
+
+test('worldwide keywords: suggestions and searches leave the country out', async () => {
+  const { suggestKeywords, topChannels } = await import('../src/keywords.js');
+  const urls = [];
+  const f = async (url) => { urls.push(String(url)); if (String(url).includes('suggestqueries')) return new Response(JSON.stringify(['q', ['cat toys']])); return new Response(JSON.stringify({ items: [] })); };
+  await suggestKeywords('cat', { gl: 'WW', hl: 'en' }, f);
+  assert.ok(urls.length && urls.every((u) => !/[?&]gl=/.test(u)));
+  urls.length = 0;
+  await suggestKeywords('cat', { gl: 'BD', hl: 'en' }, f);
+  assert.ok(urls.every((u) => /[?&]gl=bd/.test(u)));
+  urls.length = 0;
+  await topChannels('cats', { region: 'WW' }, 'k', f).catch(() => {});
+  assert.ok(urls.some((u) => u.includes('/search')) && urls.every((u) => !u.includes('regionCode')));
+});

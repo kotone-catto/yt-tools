@@ -634,3 +634,8 @@ a.copy.dl small{color:var(--mute);font-weight:500;font-size:12.5px}
 .oa-table td:last-child{width:1%;white-space:nowrap}
 @media(max-width:600px){.oa-flag{font-size:11px;padding:2px 7px}}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+/* country pickers */
+.country-pick{display:inline-flex;align-items:center;gap:10px;margin:0 0 12px;font-size:14px;color:var(--mute);font-weight:600}
+.country-pick select{min-height:38px;width:auto;max-width:100%}
+#top-form select{width:auto;max-width:42%;flex:none}
+@media(max-width:600px){#top-form{flex-wrap:wrap}#top-form input{flex:1 1 100%}#top-form select{flex:1 1 0;min-width:0;max-width:none}#top-form button{flex:none;white-space:nowrap}}

@@ -713,7 +713,7 @@ $('o-form').addEventListener('submit', async (ev) => {
   busy($('o-form'), $('o-out'), 'Looking for videos that beat their channel’s usual views…', async () => {
     const d = await api('/api/outliers', params);
     if (oMode === 'video' && !$('o-q').value) $('o-q').value = d.query;
-    const head = d.mode === 'trending' ? (d.region === 'WW' ? 'Trending worldwide' : `Trending in ${esc(d.region)}`) : `Results for “${esc(d.query)}”${d.seed ? ` (from “${esc(d.seed.title)}”)` : ''}`;
+    const head = d.mode === 'trending' ? (d.region === 'WW' ? 'Trending worldwide' : `Trending in ${esc(countryName(d.region))}`) : `Results for “${esc(d.query)}”${d.seed ? ` (from “${esc(d.seed.title)}”)` : ''}`;
     oResults = new Map(d.results.map((r) => [r.id, r]));
     const card = (r) => `
       <div class="oc">
@@ -1011,7 +1011,7 @@ $('kw-form').addEventListener('submit', (ev) => {
   const q = $('kw-q').value.trim();
   if (!q) return $('kw-q').focus();
   busy($('kw-form'), $('kw-out'), 'Asking YouTube what people search…', async () => {
-    const d = await api('/api/suggest', { q, hl: visitorLang(), gl: visitorRegion() });
+    const d = await api('/api/suggest', { q, hl: visitorLang(), gl: kwRegion() });
     kw.list = d.keywords; kw.picked = new Set();
     kwRender();
   });
@@ -1030,7 +1030,7 @@ $('kw-out').addEventListener('click', async (e) => {
   if (!box.hidden && box.dataset.loaded) { box.hidden = true; return; }
   box.hidden = false; box.innerHTML = '<p class="wait">Looking at who ranks for this…</p>';
   try {
-    const d = await api('/api/competition', { q: b.dataset.kwcomp, region: visitorRegion() });
+    const d = await api('/api/competition', { q: b.dataset.kwcomp, region: kwRegion() });
     box.dataset.loaded = '1';
     const LV = { low: 'Easy to rank', medium: 'Some competition', high: 'Crowded' };
     box.innerHTML = `<div class="comp"><span class="pill comp-${d.level}">${LV[d.level]}</span> <span>${esc(d.note)}</span>
@@ -1045,6 +1045,7 @@ $('kw-tabs').addEventListener('click', (e) => {
   const b = e.target.closest('[data-kwmode]'); if (!b) return;
   document.querySelectorAll('#kw-tabs [data-kwmode]').forEach((x) => x.classList.toggle('on', x === b));
   for (const m of ['explore', 'compare', 'titles', 'rank']) $('kw-' + m).hidden = m !== b.dataset.kwmode;
+  $('kw-country').hidden = b.dataset.kwmode === 'titles'; // scoring titles doesn't depend on a country
 });
 // Compare keywords: popularity (how early YouTube suggests it) × how open the competition is = opportunity.
 $('kwc-form').addEventListener('submit', (ev) => {
@@ -1053,7 +1054,7 @@ $('kwc-form').addEventListener('submit', (ev) => {
   if (qs.length < 2) { $('kwc-out').innerHTML = '<div class="err">Add at least two keywords to compare.</div>'; return; }
   busy($('kwc-form'), $('kwc-out'), `Checking ${qs.length} keywords…`, async () => {
     const rows = await Promise.all(qs.map(async (q) => {
-      const [pop, comp] = await Promise.all([api('/api/kwpop', { q, hl: visitorLang(), gl: visitorRegion() }), api('/api/competition', { q, region: visitorRegion() }).catch((e) => ({ error: e }))]);
+      const [pop, comp] = await Promise.all([api('/api/kwpop', { q, hl: visitorLang(), gl: kwRegion() }), api('/api/competition', { q, region: kwRegion() }).catch((e) => ({ error: e }))]);
       const open = comp.error ? null : { low: 1, medium: 0.65, high: 0.35 }[comp.level];
       return { q, pop, comp, score: open == null ? null : Math.round(pop.popularity * open) };
     }));
@@ -1109,7 +1110,7 @@ $('rk-form').addEventListener('submit', async (ev) => {
   if (!(await resolveQuery($('rk-target'), 'any'))) return;
   const q = $('rk-q').value.trim(), target = $('rk-target').value.trim();
   busy($('rk-form'), $('rk-out'), 'Searching YouTube for that keyword…', async () => {
-    const d = await api('/api/rank', { q, target, region: visitorRegion() });
+    const d = await api('/api/rank', { q, target, region: kwRegion() });
     const g = d.gap, b = g?.benchmark;
     const pos = d.position;
     const checks = g && g.title ? [
@@ -1124,7 +1125,7 @@ $('rk-form').addEventListener('submit', async (ev) => {
         <div class="card kwc"><h3>${esc(d.query)}</h3>
           <div class="rank-big">${pos ? `#${pos}` : '—'}</div>
           <p class="muted" style="text-align:center">${pos ? `in YouTube search${d.positions.length > 1 ? ` (and ${d.positions.slice(1).map((x) => '#' + x).join(', ')})` : ''}` : `${d.kind === 'video' ? 'This video isn’t' : 'No video from this channel is'} in the top 50 for this keyword yet.`}</p>
-          <p class="muted" style="text-align:center">Search results differ by country and viewer; this is a fresh, signed-out search in ${esc(d.region)}.</p></div>
+          <p class="muted" style="text-align:center">Search results differ by country and viewer; this is a fresh, signed-out search ${d.region === 'WW' ? 'with no country set (worldwide)' : 'in ' + esc(countryName(d.region))}.</p></div>
         <div class="card kwc"><h3>Top 10 for this keyword</h3><ol class="ranklist">${d.top.map((t) => `<li class="${d.positions.includes(t.pos) ? 'me' : ''}"><a href="https://www.youtube.com/watch?v=${esc(t.id)}" target="_blank" rel="noopener">${esc(t.title)}</a><small>${esc(t.channel)}</small></li>`).join('')}</ol></div>
       </div>
       ${g ? `<div class="card" style="margin-top:14px"><h2>SEO gap${g.title ? '' : ' (we couldn’t find your video, so here’s what the top 10 do)'}</h2>
@@ -1143,7 +1144,7 @@ $('cmp-tabs').addEventListener('click', (e) => {
 $('top-form').addEventListener('submit', (ev) => {
   ev.preventDefault(); const q = $('top-q').value.trim(); if (!q) return $('top-q').focus();
   busy($('top-form'), $('top-out'), 'Finding channels…', async () => {
-    const d = await api('/api/topchannels', { q, region: visitorRegion() });
+    const d = await api('/api/topchannels', { q, region: $('top-region').value || visitorRegion() });
     if (!d.channels.length) { $('top-out').innerHTML = '<p class="note">No channels found. Try broader words.</p>'; return; }
     $('top-out').innerHTML = `<div class="card" style="margin-top:16px"><ol class="toplist">${d.channels.map((c, i) => `
       <li><span class="n">${i + 1}</span>${safeUrl(c.avatar) ? `<img src="${esc(c.avatar)}" alt="" referrerpolicy="no-referrer">` : '<span class="av-blank"></span>'}
@@ -1253,6 +1254,16 @@ const lab = { variants: [{}, {}, {}], active: 0, theme: 'dark', avatar: '', riva
 
 // Real videos around yours: by default what's trending in the visitor's own country, so previews aren't blank.
 const REGIONS = ['US','GB','CA','AU','IN','BD','PK','DE','FR','ES','BR','MX','ID','PH','JP','KR'];
+// Country names in the visitor's own language (falls back to the code).
+const countryName = (() => { let dn = null; try { dn = new Intl.DisplayNames(navigator.languages || ['en'], { type: 'region' }); } catch {} return (c) => (c === 'WW' ? 'Worldwide' : dn?.of(c) || c); })();
+// Fill a country picker: Worldwide first, then the countries (sorted by name), with a default picked.
+function fillCountries(sel, def) {
+  if (!sel) return;
+  const list = REGIONS.map((c) => [c, countryName(c)]).sort((a, b) => a[1].localeCompare(b[1]));
+  sel.innerHTML = '<option value="WW">Worldwide</option>' + list.map(([c, n]) => `<option value="${c}">${esc(n)}</option>`).join('');
+  sel.value = def;
+}
+const kwRegion = () => $('kw-region')?.value || visitorRegion();
 function visitorRegion() {
   for (const l of navigator.languages || [navigator.language]) { const r = (l.split('-')[1] || '').toUpperCase(); if (REGIONS.includes(r)) return r; }
   return 'US';
@@ -1673,6 +1684,7 @@ fetch('/api/config').then((r) => r.json()).then((c) => {
   $('credit-top').textContent = c.credit;
   $('credit-foot').textContent = c.credit;
 }).catch(() => {});
+fillCountries($('o-region'), 'WW'); fillCountries($('kw-region'), visitorRegion()); fillCountries($('top-region'), visitorRegion());
 setMode('trending');
 titleCount();
 seo(); chapters(); ypp(); titlesCompare();
