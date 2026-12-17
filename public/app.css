@@ -396,7 +396,9 @@ input,select{background:light-dark(rgba(255,255,255,.45),rgba(255,255,255,.07));
   --gblur:3px;--gsat:165%;
   --bar1:light-dark(rgba(255,255,255,.55),rgba(40,40,48,.55));--bar2:light-dark(rgba(255,255,255,.34),rgba(26,26,32,.45));--barblur:24px;
   --shine:light-dark(rgba(255,255,255,.38),rgba(255,255,255,.10));
-  --bevel:inset 0 1.5px 0 var(--rim-a),inset 0 -1px 0 var(--rim-b),inset 1.2px 0 0 light-dark(rgba(255,255,255,.45),rgba(255,255,255,.12)),inset -1.2px 0 0 light-dark(rgba(255,255,255,.25),rgba(255,255,255,.06)),inset 0 -14px 24px -16px light-dark(rgba(20,30,80,.22),rgba(0,0,0,.55));
+  --rim-l:light-dark(rgba(255,255,255,.45),rgba(255,255,255,.12));--rim-r:light-dark(rgba(255,255,255,.25),rgba(255,255,255,.06));
+  --glow:inset 0 -14px 24px -16px light-dark(rgba(20,30,80,.22),rgba(0,0,0,.55));
+  --bevel:inset 0 1.5px 0 var(--rim-a),inset 0 -1px 0 var(--rim-b),inset 1.2px 0 0 var(--rim-l),inset -1.2px 0 0 var(--rim-r),var(--glow);
   --gfilter:blur(var(--gblur)) saturate(var(--gsat)) brightness(var(--gbright));
 }
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]){--gbright:.96}}
@@ -413,6 +415,14 @@ input,select{background:light-dark(rgba(255,255,255,.45),rgba(255,255,255,.07));
   content:'';position:absolute;left:1px;right:1px;top:1px;height:46%;border-radius:inherit;pointer-events:none;z-index:-1;
   background:linear-gradient(180deg,var(--shine),transparent)}
 .panel::after{border-radius:0}
+/* Firefox only: three of the four thin rim lines (left, right, bottom) are drawn as a border on the rim
+   layer (::before) instead of as inset box-shadows. Same look, but Firefox repaints every box-shadow layer
+   across the whole surface while scrolling, which made the big result cards stutter. */
+@supports (-moz-appearance:none){
+  .ask,.grid-in,#o-form,.card,.ctr,.lab .slots,.lab .fields,.calc .fields,.scroll:has(table),.bars>div,.vhead,.tile,.panel{box-shadow:var(--gshadow),inset 0 1.5px 0 var(--rim-a),var(--glow)!important}
+  .ask::before,.grid-in::before,#o-form::before,.card::before,.ctr::before,.lab .slots::before,.lab .fields::before,.calc .fields::before,.scroll:has(table)::before,.bars>div::before,.vhead::before,.tile::before,.panel::before{
+    border:solid;border-width:0 1.2px 1px;border-color:transparent var(--rim-r) var(--rim-b) var(--rim-l);padding:1.2px 0 .2px;background-origin:border-box}
+}
 /* floating bars stay readable over text, as on iOS */
 .top{background:linear-gradient(160deg,var(--bar1),var(--bar2))!important;-webkit-backdrop-filter:blur(var(--barblur)) saturate(190%);backdrop-filter:blur(var(--barblur)) saturate(190%)}
 @media(max-width:700px){
