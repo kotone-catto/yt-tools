@@ -1,0 +1,614 @@
+{
+// ---------- helpers ----------
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const safeUrl = (u) => (/^https:\/\//.test(u || '') ? u : '');
+const img = (u, alt = '') => (safeUrl(u) ? `<img src="${esc(u)}" alt="${esc(alt)}" loading="lazy" referrerpolicy="no-referrer">` : '<div class="noimg"></div>');
+const full = (n) => (n == null ? '—' : Number(n).toLocaleString());
+const compact = (n) => (n == null ? '—' : new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: n < 1e4 ? 1 : n < 1e6 ? 0 : 1 }).format(n));
+const money = (n) => (n == null ? '—' : '$' + (n < 10000 ? Math.round(n).toLocaleString() : compact(n)));
+const vphFmt = (n) => (n == null ? '—' : n >= 100 ? compact(n) : String(n));
+const pct = (n) => (n == null ? '—' : n + '%');
+const ago = (iso) => {
+  const d = (Date.now() - Date.parse(iso)) / 86400000;
+  if (d < 1) return Math.max(1, Math.round(d * 24)) + ' hours ago';
+  if (d < 30) return Math.round(d) + (Math.round(d) === 1 ? ' day ago' : ' days ago');
+  if (d < 365) { const m = Math.max(1, Math.round(d / 30.4)); return m + (m === 1 ? ' month ago' : ' months ago'); }
+  const y = Math.round(d / 365); return y + (y === 1 ? ' year ago' : ' years ago');
+};
+const clock = (s) => {
+  if (!s) return '';
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`;
+};
+const LABEL = { monetized: 'Monetized', not_monetized: 'Not monetized', unknown: 'Unknown' };
+const ICON = {
+  monetized: '<svg viewBox="0 0 56 56"><circle cx="28" cy="28" r="26" fill="none" stroke="currentColor" stroke-width="4"/><path d="M16 29l8 8 16-17" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  not_monetized: '<svg viewBox="0 0 56 56"><circle cx="28" cy="28" r="26" fill="none" stroke="currentColor" stroke-width="4"/><path d="M18 18l20 20M38 18L18 38" stroke="currentColor" stroke-width="5" stroke-linecap="round"/></svg>',
+  unknown: '<svg viewBox="0 0 56 56"><circle cx="28" cy="28" r="26" fill="none" stroke="currentColor" stroke-width="4"/><path d="M21 22a7 7 0 1 1 10 6c-2 1-3 2-3 5" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><circle cx="28" cy="41" r="3" fill="currentColor"/></svg>',
+};
+
+async function api(path, params) {
+  const r = await fetch(path + '?' + new URLSearchParams(params));
+  let d;
+  try { d = await r.json(); } catch { throw new Error('The server sent an unreadable answer. Try again.'); }
+  if (!d.ok) throw new Error(d.error || 'Something went wrong.');
+  return d;
+}
+
+// Runs a form action with a busy button, a waiting line and a clear error.
+async function busy(form, out, msg, work) {
+  const btn = form.querySelector('button[type=submit]');
+  const label = btn.textContent;
+  btn.disabled = true; btn.innerHTML = '<span class="spin"></span>';
+  out.innerHTML = `<p class="wait">${esc(msg)}</p>`;
+  try { await work(); }
+  catch (e) { out.innerHTML = `<div class="err">${esc(e.message || 'Something went wrong.')}</div>`; }
+  finally { btn.disabled = false; btn.textContent = label; }
+}
+
+// Example links under a form: clicking one fills the field and runs it.
+function examples(after, items, fill) {
+  const p = document.createElement('div');
+  p.className = 'ex';
+  p.innerHTML = 'Try:' + items.map((x, i) => ` <button type="button" data-i="${i}">${esc(x[0])}</button>`).join('');
+  p.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) fill(items[b.dataset.i][1]); });
+  after.after(p);
+}
+
+// ---------- tabs ----------
+const VIEWS = ['check', 'compare', 'video', 'outliers', 'thumbnails', 'counter', 'calculator'];
+function route() {
+  const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'check';
+  for (const x of VIEWS) $('view-' + x).hidden = x !== v;
+  document.querySelectorAll('.tabs a').forEach((a) => a.toggleAttribute('aria-current', a.getAttribute('href') === '#' + v));
+  if (a11yFocus) $('view-' + v).querySelector('h1').focus?.();
+}
+let a11yFocus = false;
+addEventListener('hashchange', () => { a11yFocus = true; route(); scrollTo(0, 0); });
+const go = (view) => { location.hash = view; };
+
+// ---------- best time to upload ----------
+// Groups a channel's settled long uploads by weekday and time of day (viewer's local time),
+// and compares each group's median views with the channel's typical video.
+function timing(d) {
+  const vids = d.videos.filter((v) => !v.isShort && v.ageDays >= 3);
+  const base = d.summary.medianViewsLong;
+  if (vids.length < 8 || !base) return '<p class="muted">Not enough recent long videos to tell (needs 8 or more).</p>';
+  const med = (a) => { const s = [...a].sort((x, y) => x - y); const h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };
+  const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const blocks = ['Night 0–4', 'Early 4–8', 'Morning 8–12', 'Midday 12–16', 'Evening 16–20', 'Late 20–24'];
+  const group = (keyOf, names) => names.map((name, i) => {
+    const g = vids.filter((v) => keyOf(new Date(v.published)) === i).map((v) => v.views);
+    return { name, n: g.length, x: g.length ? med(g) / base : null };
+  });
+  const rows = (list) => {
+    // Groups with fewer than 2 uploads are shown but not charted: one lucky video says little.
+    const solid = list.filter((r) => r.n >= 2 && r.x != null);
+    const max = Math.max(1, ...solid.map((r) => r.x));
+    const top = Math.max(0, ...solid.map((r) => r.x));
+    return list.map((r) => `<div class="brow"><span>${esc(r.name)}</span><div class="track">${r.n >= 2 ? `<i class="${r.x === top ? 'hot' : ''}" style="width:${(r.x / max) * 100}%"></i>` : ''}</div>
+      <b>${r.n >= 2 ? r.x.toFixed(1) + '×' : r.n ? 'too few' : '—'}<small class="muted"> ${r.n}</small></b></div>`).join('');
+  };
+  return `<div class="bars" style="margin-top:6px">
+    <div><h3>By weekday</h3>${rows(group((t) => t.getDay(), days))}</div>
+    <div><h3>By time of day (your time)</h3>${rows(group((t) => Math.floor(t.getHours() / 4), blocks))}</div></div>
+    <p class="muted">× = median views versus the channel’s typical long video; the small number is how many uploads. Based on ${vids.length} recent uploads, so treat small groups as hints, not rules.</p>`;
+}
+
+// ---------- monetization check ----------
+function channelHtml(d) {
+  const c = d.channel, s = d.stats, m = d.summary, e = d.earnings, mon = d.monetization;
+  const subNote = s.hidden ? 'hidden by the channel' : s.subscribers >= 1000 ? 'rounded by YouTube' : 'exact';
+  const max = Math.max(1, ...d.videos.map((v) => v.views));
+  const vids = d.videos.slice(0, 12).map((v) => {
+    const base = v.isShort ? m.medianViewsShort : m.medianViewsLong;
+    const x = base ? v.views / base : null;
+    return `<a class="vid" href="https://www.youtube.com/watch?v=${esc(v.id)}" target="_blank" rel="noopener">
+      ${img(v.thumb)}
+      <div><div class="t">${esc(v.title)}</div>
+      <div class="muted">${compact(v.views)} views · ${ago(v.published)}${v.isShort ? '<span class="tag">Short</span>' : ''}${x != null ? ` · <b>${x.toFixed(1)}×</b> typical` : ''}</div>
+      <div class="muted">${vphFmt(v.vph)} VPH since upload</div>
+      <div class="meter"><i class="${x >= 2 ? 'hot' : ''}" style="width:${(v.views / max) * 100}%"></i></div></div></a>`;
+  }).join('');
+  const earn = e.applies
+    ? `<div class="money">${money(e.recent30.mid)} <small>typical · ${money(e.recent30.low)} to ${money(e.recent30.high)}</small></div>
+       <p class="muted">From views on videos uploaded in the last 30 days (${m.last30.uploads} uploads). ${esc(e.basis.split('. ').slice(1).join('. '))}</p>
+       ${e.lifetime ? `<p class="muted">All-time estimate: <b>${money(e.lifetime.low)} to ${money(e.lifetime.high)}</b> from ${compact(s.views)} total views.</p>` : ''}
+       ${d.verdict === 'unknown' ? '<p class="note">Only counts if the channel is monetized, which couldn’t be proven.</p>' : ''}`
+    : `<div class="money">$0 <small>from ads</small></div><p class="muted">The channel isn’t monetized, so it earns nothing from YouTube ads. It may still earn from sponsors.</p>`;
+  return `
+  <div class="verdict ${d.verdict}">${ICON[d.verdict]}<div><b>${LABEL[d.verdict]}</b><span>${esc(mon.detail)}</span></div></div>
+  <div class="panel">
+    <div class="who">${safeUrl(c.avatar) ? `<img src="${esc(c.avatar)}" alt="" referrerpolicy="no-referrer">` : ''}
+      <div><a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.name)}</a>
+      <small>${[c.handle, c.country, 'joined ' + new Date(c.created).getFullYear()].filter(Boolean).map(esc).join(' · ')}</small></div></div>
+    <div class="tiles">
+      <div class="tile"><b>${s.hidden ? 'Hidden' : compact(s.subscribers)}</b><span>Subscribers, ${subNote}</span></div>
+      <div class="tile"><b>${compact(s.views)}</b><span>Total views (${full(s.views)})</span></div>
+      <div class="tile"><b>${full(s.videos)}</b><span>Public videos</span></div>
+      <div class="tile"><b>${m.uploadsPerWeek ?? '—'}</b><span>Uploads a week, recently</span></div>
+      <div class="tile"><b>${compact(m.medianViewsLong)}</b><span>Typical views, long videos</span></div>
+      <div class="tile"><b>${compact(m.medianViewsShort)}</b><span>Typical views, Shorts</span></div>
+      <div class="tile"><b>${vphFmt(m.medianVphLong)}</b><span>Typical VPH, long videos</span></div>
+      <div class="tile"><b>${vphFmt(m.medianVphShort)}</b><span>Typical VPH, Shorts</span></div>
+      <div class="tile"><b>${vphFmt(m.recentVph)}</b><span>Views an hour across last 30 days’ uploads</span></div>
+    </div>
+    <div class="cols">
+      <div><h2>Estimated earnings, last 30 days</h2>${earn}</div>
+      <div><h2>Why this verdict</h2><ul class="ev">${mon.evidence.map((x) => `<li><span>${esc(x.label)}</span><em>${esc(x.value)}</em></li>`).join('')}</ul>
+        ${mon.notes.map((n) => `<p class="note">${esc(n)}</p>`).join('')}</div>
+    </div>
+    <details><summary>Best days and times to upload, from this channel’s results</summary>${timing(d)}</details>
+    <details><summary>Latest ${Math.min(12, d.videos.length)} uploads and how each did</summary><div class="vids">${vids || '<p class="muted">No public uploads.</p>'}</div>
+      <p class="muted">“Typical” is the median of the last ${m.sample} uploads that are at least 3 days old. VPH is views per hour since upload. Shorts are identified ${esc(d.shortsMethod)}.</p></details>
+    <div class="acts">
+      <button type="button" data-act="compare">Compare with other channels</button>
+      <button type="button" data-act="lab">Use its videos in the thumbnail lab</button>
+      <button type="button" data-act="calc">Open in the calculator</button>
+    </div>
+    <p class="muted">Checked ${new Date(d.checkedAt).toLocaleString()}.</p>
+  </div>`;
+}
+
+let lastChannelLink = '';
+$('check-form').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const link = $('check-url').value.trim();
+  if (!link) return $('check-url').focus();
+  busy($('check-form'), $('check-out'), 'Asking YouTube…', async () => {
+    const d = await api('/api/channel', { url: link });
+    lastChannelLink = link;
+    $('check-out').innerHTML = channelHtml(d);
+  });
+});
+$('check-out').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  if (b.dataset.act === 'compare') { $('cmp-1').value = lastChannelLink; go('compare'); $('cmp-2').focus(); }
+  if (b.dataset.act === 'lab') { $('fill-url').value = lastChannelLink; go('thumbnails'); $('fill-form').requestSubmit(); }
+  if (b.dataset.act === 'calc') { $('calc-url').value = lastChannelLink; go('calculator'); $('calc-load').requestSubmit(); }
+});
+examples($('check-form'), [['@MrBeast', '@MrBeast'], ['@mkbhd', '@mkbhd'], ['A video link', 'https://youtu.be/dQw4w9WgXcQ']], (v) => { $('check-url').value = v; $('check-form').requestSubmit(); });
+
+// ---------- compare ----------
+const ROWS = [
+  ['Monetized', (d) => `<span class="pill ${d.verdict}">${LABEL[d.verdict]}</span>`, null],
+  ['Subscribers', (d) => (d.stats.hidden ? 'Hidden' : compact(d.stats.subscribers)), (d) => (d.stats.hidden ? null : d.stats.subscribers)],
+  ['Total views', (d) => compact(d.stats.views), (d) => d.stats.views],
+  ['Videos', (d) => full(d.stats.videos), (d) => d.stats.videos],
+  ['Channel age', (d) => ((Date.now() - Date.parse(d.channel.created)) / 3.156e10).toFixed(1) + ' yrs', null],
+  ['Uploads a week', (d) => d.summary.uploadsPerWeek ?? '—', (d) => d.summary.uploadsPerWeek],
+  ['Typical views, long', (d) => compact(d.summary.medianViewsLong), (d) => d.summary.medianViewsLong],
+  ['Typical views, Shorts', (d) => compact(d.summary.medianViewsShort), (d) => d.summary.medianViewsShort],
+  ['Typical VPH, long', (d) => vphFmt(d.summary.medianVphLong), (d) => d.summary.medianVphLong],
+  ['Typical VPH, Shorts', (d) => vphFmt(d.summary.medianVphShort), (d) => d.summary.medianVphShort],
+  ['Views an hour, last 30 days’ uploads', (d) => vphFmt(d.summary.recentVph), (d) => d.summary.recentVph],
+  ['Views per subscriber', (d) => (d.summary.medianViewsLong && d.stats.subscribers ? (d.summary.medianViewsLong / d.stats.subscribers * 100).toFixed(1) + '%' : '—'), (d) => (d.summary.medianViewsLong && d.stats.subscribers ? d.summary.medianViewsLong / d.stats.subscribers : null)],
+  ['Like rate', (d) => pct(d.summary.likeRate), (d) => d.summary.likeRate],
+  ['Uploads, last 30 days', (d) => d.summary.last30.uploads, (d) => d.summary.last30.uploads],
+  ['Est. earnings, 30 days', (d) => (d.earnings.applies ? money(d.earnings.recent30.mid) : '$0'), (d) => (d.earnings.applies ? d.earnings.recent30.mid : 0)],
+  ['Est. earnings, all time', (d) => (d.earnings.applies && d.earnings.lifetime ? `${money(d.earnings.lifetime.low)}–${money(d.earnings.lifetime.high)}` : d.earnings.applies ? '—' : '$0'), (d) => (d.earnings.applies && d.earnings.lifetime ? d.earnings.lifetime.mid : 0)],
+];
+
+function bars(title, list, val, fmt) {
+  const max = Math.max(1, ...list.map((d) => val(d) || 0));
+  const top = Math.max(...list.map((d) => val(d) || 0));
+  return `<div><h2>${esc(title)}</h2>${list.map((d) => `<div class="brow"><span>${esc(d.channel.name)}</span>
+    <div class="track"><i class="${val(d) === top && top > 0 ? 'hot' : ''}" style="width:${((val(d) || 0) / max) * 100}%"></i></div><b>${fmt(val(d))}</b></div>`).join('')}</div>`;
+}
+
+$('compare-form').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const links = [1, 2, 3, 4].map((i) => $('cmp-' + i).value.trim()).filter(Boolean);
+  if (links.length < 2) { $('compare-out').innerHTML = '<div class="err">Add at least two channels to compare.</div>'; return; }
+  busy($('compare-form'), $('compare-out'), `Checking ${links.length} channels…`, async () => {
+    const res = await Promise.allSettled(links.map((l) => api('/api/channel', { url: l })));
+    const ok = res.filter((r) => r.status === 'fulfilled').map((r) => r.value);
+    const bad = res.map((r, i) => (r.status === 'rejected' ? `${links[i]}: ${r.reason.message}` : null)).filter(Boolean);
+    if (!ok.length) throw new Error(bad.join(' '));
+    const head = `<tr><th></th>${ok.map((d) => `<th>${safeUrl(d.channel.avatar) ? `<img src="${esc(d.channel.avatar)}" alt="" referrerpolicy="no-referrer">` : ''}<a href="${esc(d.channel.url)}" target="_blank" rel="noopener">${esc(d.channel.name)}</a></th>`).join('')}</tr>`;
+    const body = ROWS.map(([name, show, val]) => {
+      const vals = val ? ok.map(val) : [];
+      const known = vals.filter((v) => v != null);
+      const best = val && ok.length > 1 && new Set(known).size > 1 ? Math.max(...known) : null;
+      return `<tr><td>${esc(name)}</td>${ok.map((d, i) => `<td class="${best != null && vals[i] === best && best > 0 ? 'best' : ''}">${show(d)}</td>`).join('')}</tr>`;
+    }).join('');
+    $('compare-out').innerHTML = `
+      ${bad.length ? `<div class="err">Skipped: ${esc(bad.join(' · '))}</div>` : ''}
+      <div class="scroll"><table class="cmp"><thead>${head}</thead><tbody>${body}</tbody></table></div>
+      <p class="muted">Highlighted: the leader in each row. “Typical” is the median of each channel’s recent uploads. Earnings are estimates.</p>
+      <div class="bars">
+        ${bars('Typical views on a long video', ok, (d) => d.summary.medianViewsLong, compact)}
+        ${bars('Estimated earnings, last 30 days', ok, (d) => (d.earnings.applies ? d.earnings.recent30.mid : 0), money)}
+        ${bars('Subscribers', ok, (d) => (d.stats.hidden ? 0 : d.stats.subscribers), compact)}
+        ${bars('Typical VPH on a long video', ok, (d) => d.summary.medianVphLong, vphFmt)}
+        ${bars('Uploads a week', ok, (d) => d.summary.uploadsPerWeek, (v) => v ?? '—')}
+      </div>`;
+  });
+});
+examples($('compare-form'), [['MrBeast vs MKBHD vs Veritasium', ['@MrBeast', '@mkbhd', '@veritasium']]], (v) => { v.forEach((x, i) => { $('cmp-' + (i + 1)).value = x; }); $('compare-form').requestSubmit(); });
+
+// ---------- video ----------
+let lastVideo = null;
+$('video-form').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const link = $('video-url').value.trim();
+  if (!link) return $('video-url').focus();
+  busy($('video-form'), $('video-out'), 'Asking YouTube…', async () => {
+    const d = await api('/api/video', { url: link });
+    lastVideo = { link, d };
+    const v = d.video, s = d.stats, p = d.performance, c = d.channel, e = d.earnings;
+    const kind = v.isShort ? 'Short' : 'long video';
+    $('video-out').innerHTML = `
+    <div class="vhead">
+      <a href="${esc(v.url)}" target="_blank" rel="noopener">${img(v.thumb, 'Thumbnail')}</a>
+      <div>
+        <h2>${esc(v.title)}</h2>
+        <p class="muted">${esc(c.name)} · <span class="pill ${c.verdict}">${LABEL[c.verdict]}</span> · ${ago(v.published)}${v.duration ? ' · ' + clock(v.duration) : ''}${v.isShort ? ' · Short' : ''}</p>
+        ${p.multiple != null ? `<div class="big-x">${p.multiple}×</div><p>the views of this channel’s typical ${kind} (${compact(p.channelMedian)}).${p.rank ? ` It ranks <b>#${p.rank} of ${p.of}</b> among the channel’s recent ${kind}s.` : ''}</p>` : '<p class="muted">Not enough recent uploads on this channel to compare.</p>'}
+        ${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}
+      </div>
+    </div>
+    <div class="tiles">
+      <div class="tile"><b>${compact(s.views)}</b><span>Views (${full(s.views)})</span></div>
+      <div class="tile"><b>${vphFmt(s.vph)}</b><span>VPH since upload${p.vphMultiple != null ? ` · <b>${p.vphMultiple}×</b> their typical ${vphFmt(p.channelVph)}` : ''}</span><span style="display:block;margin-top:4px">${p.vphMultiple != null ? `Compared with ${esc(p.vphBasis)}.` : 'Not compared: too few of their recent videos are this age, and VPH depends heavily on age.'}</span></div>
+      <div class="tile"><b>${s.liveVph != null ? vphFmt(s.liveVph) : '—'}</b><span>${s.liveVph != null ? `VPH right now, over the last ${s.liveMinutes} min` : 'VPH right now: check again in 10+ minutes to measure'}</span></div>
+      <div class="tile"><b>${compact(s.viewsPerDay)}</b><span>Views a day, on average</span></div>
+      <div class="tile"><b>${compact(s.likes)}</b><span>Likes · ${pct(s.likeRate)} of viewers</span></div>
+      <div class="tile"><b>${compact(s.comments)}</b><span>Comments · ${pct(s.commentRate)}</span></div>
+      <div class="tile"><b>${e.applies ? money(e.mid) : '$0'}</b><span>${e.applies ? `Est. earned so far (${money(e.low)}–${money(e.high)})` : 'From ads: channel not monetized'}</span></div>
+    </div>
+    <div class="cols">
+      <div><h2>Title, tags and description</h2>
+        <ul class="ev">
+          <li><span>Title length</span><em class="${v.titleLength > 70 ? 'warn' : ''}">${v.titleLength} characters${v.titleLength > 70 ? ' · cut off in search' : v.titleLength > 55 ? ' · may be cut off on phones' : ' · fits everywhere'}</em></li>
+          <li><span>Tags</span><em>${v.tags.length}</em></li>
+          <li><span>Hashtags in description</span><em>${v.description.hashtags.length}</em></li>
+          <li><span>Chapters</span><em>${v.description.chapters ? 'yes' : 'no'}</em></li>
+          <li><span>Links in description</span><em>${v.description.links}</em></li>
+          <li><span>Description length</span><em>${full(v.description.length)} characters</em></li>
+        </ul>
+        ${v.tags.length ? `<h3 style="margin-top:14px">Tags</h3><div class="chips">${v.tags.map((t) => `<span class="chip">${esc(t)}</span>`).join('')}</div>
+          <div class="acts"><button type="button" class="copy" data-act="copytags">Copy tags</button></div>` : '<p class="muted">This video has no tags.</p>'}
+        ${v.description.hashtags.length ? `<h3 style="margin-top:14px">Hashtags</h3><div class="chips">${v.description.hashtags.map((t) => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}
+      </div>
+      <div><h2>What viewers are saying</h2>
+        ${d.comments.disabled ? '<p class="muted">Comments are turned off or unavailable for this video.</p>' : `
+          ${d.comments.questions.length ? `<h3>Questions viewers ask (ideas for your next video)</h3>${d.comments.questions.map((c) => `<div class="quote">${esc(c.text)}<small>${full(c.likes)} likes${c.replies ? ` · ${c.replies} replies` : ''}</small></div>`).join('')}` : ''}
+          <h3 style="margin-top:14px">Top comments</h3>${d.comments.top.map((c) => `<div class="quote">${esc(c.text)}<small>${full(c.likes)} likes${c.replies ? ` · ${c.replies} replies` : ''}</small></div>`).join('') || '<p class="muted">No comments yet.</p>'}
+          <p class="muted">From the ${d.comments.sampled} most relevant comments.</p>`}
+      </div>
+    </div>
+    <p class="note">Thumbnail and title tests (YouTube’s Test &amp; Compare) and click-through rate are private to the channel owner, so no outside tool can show them. To see how a thumbnail looks against yours, use the thumbnail lab.</p>
+    <div class="acts">
+      <button type="button" data-act="outliers">Find outliers like this video</button>
+      <button type="button" data-act="lab">Put this video next to my thumbnails</button>
+      <button type="button" data-act="channel">Check this channel</button>
+    </div>`;
+  });
+});
+$('video-out').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-act]');
+  if (!b || !lastVideo) return;
+  if (b.dataset.act === 'outliers') { setMode('video'); $('o-video').value = lastVideo.link; go('outliers'); $('o-form').requestSubmit(); }
+  if (b.dataset.act === 'lab') { lab.rivals = [{ title: lastVideo.d.video.title, thumb: lastVideo.d.video.thumb, channel: lastVideo.d.channel.name, views: lastVideo.d.stats.views, published: lastVideo.d.video.published, duration: lastVideo.d.video.duration }, ...lab.rivals]; go('thumbnails'); drawPreviews(); }
+  if (b.dataset.act === 'channel') { $('check-url').value = lastVideo.link; go('check'); $('check-form').requestSubmit(); }
+  if (b.dataset.act === 'copytags') {
+    navigator.clipboard.writeText(lastVideo.d.video.tags.join(', ')).then(() => { b.textContent = 'Copied'; }, () => { b.textContent = 'Copy failed: select the tags instead'; });
+  }
+});
+examples($('video-form'), [['Rick Astley', 'https://youtu.be/dQw4w9WgXcQ']], (v) => { $('video-url').value = v; $('video-form').requestSubmit(); });
+
+// ---------- outliers ----------
+let oMode = 'trending';
+function setMode(m) {
+  oMode = m;
+  document.querySelectorAll('#o-modes button').forEach((b) => b.classList.toggle('on', b.dataset.mode === m));
+  $('o-ask').hidden = m === 'trending';
+  $('o-q').hidden = false;
+  $('o-video').hidden = m !== 'video';
+  $('o-q').placeholder = m === 'video' ? 'Search words (optional: filled from the video’s title)' : 'Topic, for example budget cameras';
+  $('o-period').disabled = m === 'trending';
+  if (m === 'trending') $('o-q').value = '';
+}
+$('o-modes').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setMode(b.dataset.mode); });
+$('o-form').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const params = { mode: oMode, period: $('o-period').value, format: $('o-format').value, region: $('o-region').value, min: $('o-min').value };
+  if (oMode !== 'trending') params.q = $('o-q').value.trim();
+  if (oMode === 'video') {
+    params.video = $('o-video').value.trim();
+    if (!params.video) return $('o-video').focus();
+  }
+  if (oMode === 'topic' && !params.q) return $('o-q').focus();
+  busy($('o-form'), $('o-out'), 'Searching and scoring videos…', async () => {
+    const d = await api('/api/outliers', params);
+    if (oMode === 'video' && !$('o-q').value) $('o-q').value = d.query;
+    const head = d.mode === 'trending' ? `Trending in ${esc(d.region)}` : `Results for “${esc(d.query)}”${d.seed ? ` (from “${esc(d.seed.title)}”)` : ''}`;
+    const cards = d.results.map((r) => `
+      <div class="oc">
+        <a class="pic" href="https://www.youtube.com/watch?v=${esc(r.id)}" target="_blank" rel="noopener">
+          ${img(r.thumb)}
+          ${r.score != null ? `<span class="score ${r.score < 2 ? 'low' : ''}">${r.score}×</span>` : ''}
+        </a>
+        <a class="t" href="https://www.youtube.com/watch?v=${esc(r.id)}" target="_blank" rel="noopener">${esc(r.title)}</a>
+        <div class="muted">${esc(r.channel.name)} · ${r.channel.subscribers != null ? compact(r.channel.subscribers) + ' subs' : 'subs hidden'}</div>
+        <div class="muted">${compact(r.views)} views · ${vphFmt(r.vph)} VPH · ${ago(r.published)}</div>
+        <div class="muted">Channel average ${compact(r.channel.avgViews)} views a video</div>
+      </div>`).join('');
+    const words = titleWords(d.results.filter((r) => (r.score || 0) >= 2), d.query);
+    $('o-out').innerHTML = `<h2 style="margin-top:28px">${head}</h2>
+      ${words.length ? `<div class="card"><h3>Words that keep showing up in these outlier titles</h3><div class="chips" id="o-words">${words.map(([w, n]) => `<button type="button" class="chip" data-word="${esc(w)}">${esc(w)}<small>${n}</small></button>`).join('')}</div><p class="muted">Click a word to search outliers for it.</p></div>` : ''}
+      <p class="muted">${d.results.length} videos, highest score first. Score = views ÷ the channel’s average views per video.</p>
+      ${cards ? `<div class="ogrid">${cards}</div>` : '<p class="note">Nothing matched. Try a longer period, a lower minimum score, or broader words.</p>'}`;
+  });
+});
+
+const STOP = new Set('a an the and or of to in on for with my your i you we it is are was this that how why what when who at by from vs be can do does not no so if just me our his her its they them their has have had will get got all one new more most best top video videos shorts part ep official full'.split(' '));
+function titleWords(list, query) {
+  const skip = new Set(String(query || '').toLowerCase().split(/\s+/));
+  const count = new Map();
+  for (const r of list) {
+    const seen = new Set(r.title.toLowerCase().replace(/#\S+/g, ' ').match(/[\p{L}\p{N}$']+/gu) || []);
+    for (const w of seen) if (w.length > 2 && !STOP.has(w) && !skip.has(w)) count.set(w, (count.get(w) || 0) + 1);
+  }
+  return [...count].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 16);
+}
+$('o-out').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-word]');
+  if (!b) return;
+  setMode('topic'); $('o-q').value = b.dataset.word; $('o-form').requestSubmit();
+});
+
+// ---------- thumbnail lab ----------
+const lab = { variants: [{}, {}, {}], active: 0, theme: 'dark', avatar: '', rivals: [], pos: 0, highlight: true };
+const v = (k) => $(k).value;
+
+function drawSlots() {
+  $('slots').innerHTML = lab.variants.map((x, i) => `
+    <div class="slot ${x.img ? 'has' : ''}" data-i="${i}">
+      <b>${'ABC'[i]}</b>
+      <label class="pic" style="${x.img ? `background-image:url('${x.img}')` : ''}" aria-label="Choose thumbnail ${'ABC'[i]}">${x.img ? '' : 'Click or drop an image<br>1280 × 720 is best'}
+        <input type="file" accept="image/*" hidden data-file="${i}"></label>
+      <input type="text" data-title="${i}" placeholder="Different title for ${'ABC'[i]} (optional)" value="${esc(x.title || '')}">
+      ${x.img ? `<button type="button" class="x" data-clear="${i}">Remove</button>` : ''}
+    </div>`).join('');
+  $('variant-btns').innerHTML = lab.variants.map((x, i) => `<button type="button" data-v="${i}" class="${i === lab.active ? 'on' : ''}">Show ${'ABC'[i]}</button>`).join('');
+}
+
+function setImage(i, file) {
+  if (!file || !file.type.startsWith('image/')) return;
+  if (lab.variants[i].img) URL.revokeObjectURL(lab.variants[i].img);
+  lab.variants[i].img = URL.createObjectURL(file);
+  lab.active = i;
+  drawSlots(); drawPreviews();
+}
+
+$('slots').addEventListener('change', (e) => { if (e.target.dataset.file) setImage(+e.target.dataset.file, e.target.files[0]); });
+$('slots').addEventListener('input', (e) => { if (e.target.dataset.title) { lab.variants[+e.target.dataset.title].title = e.target.value; drawPreviews(); } });
+$('slots').addEventListener('click', (e) => {
+  const c = e.target.closest('[data-clear]');
+  if (c) { const i = +c.dataset.clear; URL.revokeObjectURL(lab.variants[i].img); lab.variants[i] = {}; drawSlots(); drawPreviews(); }
+});
+$('slots').addEventListener('dragover', (e) => { if (e.target.closest('.slot')) e.preventDefault(); });
+$('slots').addEventListener('drop', (e) => { const s = e.target.closest('.slot'); if (!s) return; e.preventDefault(); setImage(+s.dataset.i, e.dataTransfer.files[0]); });
+$('variant-btns').addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (b) { lab.active = +b.dataset.v; drawSlots(); drawPreviews(); } });
+document.querySelectorAll('[data-theme-set]').forEach((b) => b.addEventListener('click', () => {
+  lab.theme = b.dataset.themeSet;
+  document.querySelectorAll('[data-theme-set]').forEach((x) => x.classList.toggle('on', x === b));
+  drawPreviews();
+}));
+$('shuffle').addEventListener('click', () => { lab.pos = (lab.pos + 1 + Math.floor(Math.random() * 4)) % 6; drawPreviews(); });
+function titleCount() {
+  const n = [...v('t-title')].length;
+  $('t-count').innerHTML = `${n} / 100 characters · ${n > 70 ? '<span class="warn">cut off in search results</span>' : n > 55 ? 'may be cut off on phones' : 'fits everywhere'}`;
+}
+for (const id of ['t-title', 't-channel', 't-views', 't-age', 't-dur']) $(id).addEventListener('input', () => { titleCount(); drawPreviews(); });
+$('t-avatar').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) { if (lab.avatar) URL.revokeObjectURL(lab.avatar); lab.avatar = URL.createObjectURL(f); drawPreviews(); } });
+addEventListener('keydown', (e) => {
+  if ($('view-thumbnails').hidden || /input|select|textarea/i.test(e.target.tagName)) return;
+  if (['1', '2', '3'].includes(e.key)) { lab.active = +e.key - 1; drawSlots(); drawPreviews(); }
+});
+
+$('fill-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const link = v('fill-url').trim();
+  if (!link) return $('fill-url').focus();
+  $('fill-status').textContent = 'Loading videos…';
+  try {
+    const d = await api('/api/channel', { url: link });
+    lab.rivals = d.videos.filter((x) => !x.isShort).slice(0, 12).map((x) => ({ title: x.title, thumb: x.thumb, channel: d.channel.name, avatar: d.channel.avatar, views: x.views, published: x.published, duration: x.duration }));
+    $('fill-status').textContent = `Showing ${lab.rivals.length} real videos from ${d.channel.name} around yours.`;
+    drawPreviews();
+  } catch (e) { $('fill-status').textContent = e.message; }
+});
+
+// One "video" for the previews: yours (variant) or a rival / placeholder.
+function mineItem(i) {
+  const x = lab.variants[i];
+  return { mine: true, img: x.img || '', title: x.title || v('t-title') || 'Your video title', channel: v('t-channel'), avatar: lab.avatar, meta: [v('t-views'), v('t-age')].filter(Boolean).join(' • '), dur: v('t-dur') };
+}
+function rivalItem(k) {
+  const r = lab.rivals[k];
+  if (!r) return { img: '', title: '', channel: '', meta: '', dur: '', blank: true };
+  return { img: safeUrl(r.thumb), title: r.title, channel: r.channel, avatar: safeUrl(r.avatar || ''), meta: `${compact(r.views)} views • ${ago(r.published)}`, dur: clock(r.duration) };
+}
+function feed(n, variant) {
+  const out = [];
+  let k = 0;
+  for (let i = 0; i < n; i++) out.push(i === lab.pos % n ? mineItem(variant) : rivalItem(k++));
+  return out;
+}
+const thumb = (x) => `<div class="th" style="${x.img ? `background-image:url('${esc(x.img)}')` : ''}">${x.dur ? `<span class="d">${esc(x.dur)}</span>` : ''}</div>`;
+const av = (x, size) => `<div class="av" style="${size ? `width:${size}px;height:${size}px;` : ''}${x.avatar ? `background-image:url('${esc(x.avatar)}')` : ''}"></div>`;
+const text = (x) => (x.blank ? '<div class="yt-t" style="opacity:.25">▆▆▆▆▆▆▆▆ ▆▆▆▆▆</div><div class="yt-m" style="opacity:.25">▆▆▆▆▆▆</div>' : `<div class="yt-t">${esc(x.title)}</div><div class="yt-m">${esc(x.channel)}</div><div class="yt-m">${esc(x.meta)}</div>`);
+const cls = (x) => (x.mine && lab.highlight ? 'mine' : '');
+
+function previewSet(theme) {
+  const a = lab.active;
+  const home = feed(6, a).map((x) => `<div class="${cls(x)}">${thumb(x)}<div class="info">${av(x)}<div>${text(x)}</div></div></div>`).join('');
+  const search = feed(4, a).map((x) => `<div class="r ${cls(x)}">${thumb(x)}<div>${x.blank ? text(x) : `<div class="yt-t">${esc(x.title)}</div><div class="yt-m">${esc(x.meta)}</div><div class="ch">${av(x)}<span class="yt-m">${esc(x.channel)}</span></div>`}</div></div>`).join('');
+  const phoneHome = feed(4, a).map((x) => `<div class="${cls(x)}">${thumb(x)}<div class="info">${av(x)}<div>${text(x)}</div></div></div>`).join('');
+  const phoneSearch = feed(6, a).map((x) => `<div class="ps ${cls(x)}">${thumb(x)}<div>${text(x)}</div></div>`).join('');
+  const side = feed(7, a).map((x) => `<div class="r ${cls(x)}">${thumb(x)}<div>${text(x)}</div></div>`).join('');
+  const sbs = lab.variants.map((x, i) => {
+    const m = mineItem(i);
+    return `<div class="cell"><b>${'ABC'[i]}${i === a ? ' · shown above' : ''}</b>${thumb(m)}<div class="info" style="display:flex;gap:12px">${av(m)}<div>${text(m)}</div></div>
+      <div class="sizes">${[246, 168, 120].map((w) => `<div style="width:${w}px">${thumb({ ...m, dur: w > 150 ? m.dur : '' })}</div>`).join('')}</div></div>`;
+  }).join('');
+  return `<div class="previews yt-${theme}">
+    <div><h3>A, B and C side by side · large, medium, small and tiny sizes</h3><div class="sbs">${sbs}</div></div>
+    <div><h3>Home page on a computer</h3><div class="home">${home}</div></div>
+    <div><h3>Search results on a computer</h3><div class="search">${search}</div></div>
+    <div><h3>Phone: home feed and search results</h3><div class="phones"><div class="phone">${phoneHome}</div><div class="phone" style="padding-top:8px">${phoneSearch}</div></div></div>
+    <div><h3>“Up next” beside a video</h3><div class="side">${side}</div></div>
+  </div>`;
+}
+
+function drawPreviews() {
+  const themes = lab.theme === 'both' ? ['dark', 'light'] : [lab.theme];
+  $('previews').className = 'pv-wrap';
+  $('previews').innerHTML = themes.map(previewSet).join('');
+}
+
+// ---------- live counters ----------
+function tween(el, from, to) {
+  if (!el) return;
+  if (from == null || to == null || from === to) { el.textContent = to == null ? 'Hidden' : full(to); return; }
+  const t0 = performance.now(), dur = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1500;
+  const step = (t) => { const k = dur ? Math.min(1, (t - t0) / dur) : 1; el.textContent = full(Math.round(from + (to - from) * (1 - (1 - k) ** 3))); if (k < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
+
+// One counter card: subscribers (channel) or likes (video / live stream).
+function setupCounter(card) {
+  const kind = card.dataset.kind;
+  const isLikes = kind === 'likes';
+  const form = card.querySelector('form'), input = form.querySelector('input'), out = card.querySelector('.ctr-out'), ov = card.querySelector('.ctr-ov');
+  const st = { link: '', timer: null, last: {}, at: 0, d: null };
+  const opt = (k) => ov.querySelector(`[data-o="${k}"]`);
+  const goalOf = () => Math.max(0, Math.round(Number(opt('goal').value) || 0));
+
+  function overlayUrl() {
+    const p = new URLSearchParams({ [isLikes ? 'v' : 'c']: st.link, show: opt('show').value, theme: opt('theme').value, size: opt('size').value });
+    if (!isLikes) p.set('avatar', opt('avatar').value);
+    if (goalOf()) p.set('goal', String(goalOf()));
+    const url = location.origin + '/overlay.html?' + p;
+    card.querySelector('.ov-url').value = url;
+    const frame = card.querySelector('iframe');
+    if (frame.src !== url + '&preview=1') frame.src = url + '&preview=1';
+    drawGoal();
+  }
+
+  function drawGoal() {
+    const g = goalOf(), el = card.querySelector('.goal-line');
+    if (!el) return;
+    const main = st.d && (isLikes ? st.d.likes : st.d.subscribers);
+    if (!g || main == null) { el.innerHTML = ''; return; }
+    const pct = Math.min(100, (main / g) * 100);
+    el.innerHTML = `<div class="muted">${main >= g ? 'Goal reached!' : `${full(g - main)} to go to ${full(g)} · ${pct.toFixed(1)}%`}</div><div class="gbar"><i style="width:${pct}%"></i></div>`;
+  }
+
+  async function tick() {
+    const d = await api(isLikes ? '/api/likes' : '/api/counts', { url: st.link });
+    st.d = d;
+    if (!card.querySelector('.main-n')) {
+      const head = isLikes
+        ? `<div class="who"><div><a href="https://www.youtube.com/watch?v=${esc(d.id)}" target="_blank" rel="noopener">${esc(d.title)}</a><small class="upd"></small></div></div>`
+        : `<div class="who">${safeUrl(d.avatar) ? `<img src="${esc(d.avatar)}" alt="" referrerpolicy="no-referrer">` : ''}<div><a href="https://www.youtube.com/channel/${esc(d.id)}" target="_blank" rel="noopener">${esc(d.name)}</a><small class="upd"></small></div></div>`;
+      const extra = isLikes
+        ? `<div class="vcount watch-n"></div><div class="muted">${d.isLive ? 'watching now' : 'watching now (shows while live)'}</div><div class="vcount views-n"></div><div class="muted">views</div>`
+        : `<div class="vcount views-n"></div><div class="muted">total views, exact</div>`;
+      out.innerHTML = `<div class="live">${head}<div class="count main-n"></div><div class="muted">${isLikes ? (d.likes == null ? 'likes are hidden on this video' : 'likes') : d.exact ? 'subscribers, exact' : 'subscribers, rounded by YouTube'}</div><div class="goal-line"></div>${extra}</div>`;
+      card.querySelector('.ctr-link').innerHTML = `<div class="card" style="margin:0"><h3>Stream overlay link</h3><div class="ask"><input class="ov-url" type="text" readonly aria-label="Overlay link"><button type="button" class="ov-copy">Copy link</button></div>
+        <p class="muted">OBS or Streamlabs: <b>Sources → + → Browser</b>, paste the link, width <b>900</b>, height <b>250</b>.</p>
+        <div class="ov-prev"><iframe title="Overlay preview"></iframe></div></div>`;
+      card.querySelector('.ov-copy').addEventListener('click', (e) => {
+        const b = e.currentTarget;
+        navigator.clipboard.writeText(card.querySelector('.ov-url').value).then(() => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy link'; }, 2000); }, () => { card.querySelector('.ov-url').select(); b.textContent = 'Press Ctrl+C'; });
+      });
+      ov.hidden = false;
+      overlayUrl();
+    }
+    const main = isLikes ? d.likes : d.subscribers;
+    tween(out.querySelector('.main-n'), st.last.main, main);
+    tween(out.querySelector('.views-n'), st.last.views, d.views);
+    if (isLikes) { const w = out.querySelector('.watch-n'); if (d.watching == null) w.textContent = '—'; else tween(w, st.last.watching, d.watching); }
+    st.last = { main, views: d.views, watching: d.watching };
+    st.at = Date.now();
+    drawGoal();
+  }
+
+  form.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const link = input.value.trim();
+    if (!link) return input.focus();
+    clearInterval(st.timer);
+    Object.assign(st, { link, last: {}, at: 0, d: null });
+    ov.hidden = true;
+    card.querySelector('.ctr-link').innerHTML = '';
+    busy(form, out, 'Connecting…', async () => {
+      await tick();
+      st.timer = setInterval(() => tick().catch(() => {}), isLikes ? 30000 : 60000);
+    });
+  });
+  ov.addEventListener('change', overlayUrl);
+  ov.addEventListener('input', (e) => { if (e.target.dataset.o === 'goal') overlayUrl(); });
+  setInterval(() => { const u = card.querySelector('.upd'); if (st.at && u) u.textContent = `Updated ${Math.round((Date.now() - st.at) / 1000)} s ago · every ${isLikes ? 30 : 60} s`; }, 1000);
+}
+document.querySelectorAll('.ctr').forEach(setupCounter);
+
+// ---------- calculator ----------
+const n0 = (id) => Math.max(0, Number($(id).value) || 0);
+function calc() {
+  const views = n0('c-views'), share = Math.min(100, n0('c-short')) / 100;
+  const long = views * (1 - share), short = views * share;
+  const month = (long / 1000) * n0('c-rpm') + (short / 1000) * n0('c-srpm');
+  const typical = n0('c-typical');
+  // Sponsors usually pay per 1,000 expected views of one integration: roughly $10 (low) to $30 (typical) to $50 (premium niches).
+  const spon = (cpm) => (typical / 1000) * cpm;
+  $('calc-out').innerHTML = `
+    <div class="card"><h3>YouTube ad earnings</h3><div class="big">${money(month)} <small class="muted" style="font-size:16px">a month</small></div>
+      <p class="muted">${money(month * 12)} a year · ${money(month / 30)} a day. Long videos ${money((long / 1000) * n0('c-rpm'))}, Shorts ${money((short / 1000) * n0('c-srpm'))}.</p>
+      <div class="brow"><span>At $1 RPM</span><div class="track"><i style="width:${(1 / 6) * 100}%"></i></div><b>${money((long / 1000) * 1 + (short / 1000) * n0('c-srpm'))}</b></div>
+      <div class="brow"><span>At $3 RPM</span><div class="track"><i style="width:50%"></i></div><b>${money((long / 1000) * 3 + (short / 1000) * n0('c-srpm'))}</b></div>
+      <div class="brow"><span>At $6 RPM</span><div class="track"><i class="hot" style="width:100%"></i></div><b>${money((long / 1000) * 6 + (short / 1000) * n0('c-srpm'))}</b></div></div>
+    <div class="card"><h3>What to charge a sponsor, per video</h3><div class="big">${money(spon(30))}</div>
+      <p class="muted">Range ${money(spon(10))} (new to sponsors or a broad niche) to ${money(spon(50))} (tech, finance, software and other high-value niches), for a 60 to 90 second integration on a video that gets ${full(typical)} views. A dedicated video is usually priced 2 to 3 times higher.</p></div>
+    <p class="muted">Estimates from typical industry rates. Real rates depend on niche, audience country and engagement.</p>`;
+}
+for (const id of ['c-views', 'c-short', 'c-rpm', 'c-srpm', 'c-typical']) $(id).addEventListener('input', calc);
+$('calc-load').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const link = $('calc-url').value.trim();
+  if (!link) return $('calc-url').focus();
+  busy($('calc-load'), $('calc-out'), 'Loading the channel…', async () => {
+    const d = await api('/api/channel', { url: link });
+    const m = d.summary;
+    const lv = m.last30.longViews, sv = m.last30.shortViews;
+    // Views on the last 30 days of uploads understate monthly views, so take the larger of that and the lifetime monthly average.
+    const months = Math.max(1, (Date.now() - Date.parse(d.channel.created)) / 2.63e9);
+    $('c-views').value = Math.round(Math.max(lv + sv, (d.stats.views || 0) / months));
+    $('c-short').value = lv + sv ? Math.round((sv / (lv + sv)) * 100) : 0;
+    $('c-typical').value = m.medianViewsLong || 0;
+    calc();
+    $('calc-out').insertAdjacentHTML('afterbegin', `<p class="note">Filled in from ${esc(d.channel.name)}. Change any number to see what if.</p>`);
+  });
+});
+
+// ---------- start ----------
+fetch('/api/config').then((r) => r.json()).then((c) => {
+  if (!c.ok) return;
+  $('site-name').textContent = c.name;
+  document.title = c.name;
+  $('credit-top').textContent = c.credit;
+  $('credit-foot').textContent = c.credit;
+}).catch(() => {});
+setMode('trending');
+titleCount();
+calc();
+drawSlots();
+drawPreviews();
+route();
+}

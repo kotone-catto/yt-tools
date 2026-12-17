@@ -1,0 +1,184 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseInput, monetizationFlag } from '../src/checker.js';
+import { analyzeChannel, analyzeVideo } from '../src/yt.js';
+
+const CH = 'UCX6OQ3DkcsbYNE6H8uQQuVA';
+const day = (n) => new Date(Date.now() - n * 86400000).toISOString();
+
+test('parses link formats', () => {
+  const v = { kind: 'video', id: 'dQw4w9WgXcQ' };
+  for (const s of ['https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10', 'youtu.be/dQw4w9WgXcQ?si=x', 'https://m.youtube.com/shorts/dQw4w9WgXcQ',
+    'youtube.com/live/dQw4w9WgXcQ', 'https://www.youtube.com/embed/dQw4w9WgXcQ', 'dQw4w9WgXcQ',
+    'https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=RDx&start_radio=1'])
+    assert.deepEqual(parseInput(s), v, s);
+  assert.equal(parseInput('https://www.youtube.com/@MrBeast/videos').url, 'https://www.youtube.com/@MrBeast');
+  assert.equal(parseInput(CH).url, `https://www.youtube.com/channel/${CH}`);
+  assert.throws(() => parseInput('https://vimeo.com/123'));
+  assert.throws(() => parseInput(''));
+});
+
+test('reads the old flag', () => {
+  assert.equal(monetizationFlag('{"key":"is_monetization_enabled","value":"true"}'), 'true');
+  assert.equal(monetizationFlag('nothing'), null);
+});
+
+// A fake YouTube: API answers plus a channel page.
+function fakeYouTube({ subs = 50000, hidden = false, join = false, store = false, flag = null, pageStatus = 200 } = {}) {
+  const vids = [
+    { id: 'aaaaaaaaaaa', age: 1, views: 5000, dur: 'PT10M', short: false },
+    { id: 'bbbbbbbbbbb', age: 5, views: 20000, dur: 'PT12M', short: false },
+    { id: 'ccccccccccc', age: 9, views: 10000, dur: 'PT8M', short: false },
+    { id: 'ddddddddddd', age: 12, views: 90000, dur: 'PT40S', short: true },
+    { id: 'eeeeeeeeeee', age: 40, views: 30000, dur: 'PT11M', short: false },
+  ];
+  const ok = (body) => ({ ok: true, status: 200, url: '', json: async () => body, text: async () => JSON.stringify(body) });
+  return async (url) => {
+    const u = new URL(url);
+    const p = u.searchParams;
+    if (u.hostname === 'www.youtube.com') {
+      const page = `<link rel="canonical" href="https://www.youtube.com/channel/${CH}">"externalId":"${CH}"` +
+        (flag ? `{"key":"is_monetization_enabled","value":"${flag}"}` : '') + (join ? '"sponsorButton":{}' : '') +
+        (store ? '"tabRenderer":{"endpoint":{},"title":"Store"}' : '');
+      return { ok: pageStatus === 200, status: pageStatus, url, text: async () => page };
+    }
+    const path = u.pathname.split('/').pop();
+    if (path === 'channels') {
+      if (p.get('forHandle') === '@nobody') return ok({ items: [] });
+      return ok({ items: [{ id: CH, snippet: { title: 'Test', customUrl: '@test', publishedAt: '2015-01-01T00:00:00Z', thumbnails: { high: { url: 'https://yt3.ggpht.com/a' } } },
+        statistics: { subscriberCount: String(subs), hiddenSubscriberCount: hidden, viewCount: '1000000', videoCount: '5' },
+        contentDetails: { relatedPlaylists: { uploads: 'UU' + CH.slice(2) } }, status: {} }] });
+    }
+    if (path === 'playlistItems') {
+      const list = p.get('playlistId').startsWith('UUSH') ? vids.filter((v) => v.short) : vids;
+      return ok({ items: list.map((v) => ({ contentDetails: { videoId: v.id } })) });
+    }
+    if (path === 'videos') {
+      const ids = p.get('id').split(',');
+      return ok({ items: vids.filter((v) => ids.includes(v.id)).map((v) => ({ id: v.id,
+        snippet: { title: 'Video ' + v.id, channelId: CH, publishedAt: day(v.age), thumbnails: {} },
+        statistics: { viewCount: String(v.views), likeCount: String(v.views / 20), commentCount: '10' },
+        contentDetails: { duration: v.dur }, status: {} })) });
+    }
+    if (path === 'commentThreads') return ok({ items: [
+      { snippet: { totalReplyCount: 2, topLevelComment: { snippet: { textDisplay: 'Can you review the Sony one next?', likeCount: 40 } } } },
+      { snippet: { totalReplyCount: 0, topLevelComment: { snippet: { textDisplay: 'Great video', likeCount: 90 } } } },
+    ] });
+    throw new Error('unexpected ' + url);
+  };
+}
+
+test('big channel with Join button is monetized', async () => {
+  const r = await analyzeChannel('@test', 'k', fakeYouTube({ join: true }));
+  assert.equal(r.verdict, 'monetized');
+  assert.equal(r.stats.subscribers, 50000);
+  assert.equal(r.summary.shortCount, 1);
+  assert.equal(r.shortsMethod, 'exact');
+  // median of settled long videos: 10000, 20000, 30000
+  assert.equal(r.summary.medianViewsLong, 20000);
+  assert.equal(r.summary.last30.uploads, 4);
+  assert.equal(r.summary.last30.longViews, 35000);
+  assert.deepEqual(r.earnings.recent30, { low: 35 + 3, mid: 105 + 5, high: 210 + 9 });
+});
+
+test('big channel without proof is unknown', async () => {
+  const r = await analyzeChannel('@test', 'k', fakeYouTube());
+  assert.equal(r.verdict, 'unknown');
+});
+
+test('under 500 subscribers is not monetized', async () => {
+  const r = await analyzeChannel('@test', 'k', fakeYouTube({ subs: 320 }));
+  assert.equal(r.verdict, 'not_monetized');
+  assert.equal(r.earnings.applies, false);
+});
+
+test('hidden subscriber count never claims not monetized', async () => {
+  const r = await analyzeChannel('@test', 'k', fakeYouTube({ subs: 0, hidden: true }));
+  assert.equal(r.verdict, 'unknown');
+});
+
+test('old flag wins when present', async () => {
+  const r = await analyzeChannel('@test', 'k', fakeYouTube({ flag: 'false', join: false }));
+  assert.equal(r.verdict, 'not_monetized');
+});
+
+test('blocked channel page still returns stats', async () => {
+  const r = await analyzeChannel('@test', 'k', fakeYouTube({ pageStatus: 429 }));
+  assert.equal(r.verdict, 'unknown');
+  assert.equal(r.stats.views, 1000000);
+  assert.match(r.monetization.evidence[1].value, /couldn’t load/);
+});
+
+test('unknown handle gives a clear error', async () => {
+  await assert.rejects(analyzeChannel('@nobody', 'k', fakeYouTube({ pageStatus: 404 })), /Couldn't find this channel/);
+});
+
+test('video performance against the channel median', async () => {
+  const r = await analyzeVideo('https://youtu.be/bbbbbbbbbbb', 'k', fakeYouTube({ join: true }));
+  assert.equal(r.stats.views, 20000);
+  assert.equal(r.performance.multiple, 1);
+  assert.equal(r.performance.rank, 2);
+  assert.equal(r.video.isShort, false);
+  assert.equal(r.earnings.mid, 60);
+});
+
+test('missing key gives a setup message', async () => {
+  await assert.rejects(analyzeChannel('@test', undefined, fakeYouTube()), /API key is not set up/);
+});
+
+test('outliers rank videos by views over channel average', async () => {
+  const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+  const calls = [];
+  const f = async (url) => {
+    const u = new URL(url); const p = u.searchParams; const path = u.pathname.split('/').pop(); calls.push(path);
+    if (path === 'search') return ok({ items: [{ id: { videoId: 'v1v1v1v1v1v' } }, { id: { videoId: 'v2v2v2v2v2v' } }] });
+    if (path === 'videos') return ok({ items: [
+      { id: 'v1v1v1v1v1v', snippet: { title: 'One', channelId: 'UCa', channelTitle: 'A', publishedAt: day(10), thumbnails: {} }, statistics: { viewCount: '50000' }, contentDetails: { duration: 'PT10M' } },
+      { id: 'v2v2v2v2v2v', snippet: { title: 'Two', channelId: 'UCb', channelTitle: 'B', publishedAt: day(10), thumbnails: {} }, statistics: { viewCount: '900000' }, contentDetails: { duration: 'PT10M' } },
+    ] });
+    if (path === 'channels') return ok({ items: [
+      { id: 'UCa', snippet: {}, statistics: { viewCount: '1000000', videoCount: '100', subscriberCount: '5000' } },
+      { id: 'UCb', snippet: {}, statistics: { viewCount: '100000000', videoCount: '100', subscriberCount: '2000000' } },
+    ] });
+    throw new Error(url);
+  };
+  const { findOutliers } = await import('../src/yt.js');
+  const r = await findOutliers({ mode: 'topic', q: 'budget cameras', period: '30d' }, 'k', f);
+  assert.equal(r.results[0].id, 'v1v1v1v1v1v'); // 50000 / 10000 = 5x beats 900000 / 1000000 = 0.9x
+  assert.equal(r.results[0].score, 5);
+  assert.equal(r.results[1].score, 0.9);
+  await assert.rejects(findOutliers({ mode: 'topic', q: '' }, 'k', f), /Type a topic/);
+});
+
+test('VPH for a video and the channel typical VPH', async () => {
+  const r = await analyzeVideo('https://youtu.be/bbbbbbbbbbb', 'k', fakeYouTube({ join: true }));
+  // 20000 views over 5 days = 166.7 views per hour
+  assert.ok(Math.abs(r.stats.vph - 166.7) < 0.2, String(r.stats.vph));
+  // only one long video of a similar age (2.5–15 days), so VPH is not compared
+  assert.equal(r.performance.vphMultiple, null);
+  const c = await analyzeChannel('@test', 'k', fakeYouTube());
+  assert.ok(c.summary.recentVph > 0);
+});
+
+test('video comments: top and questions', async () => {
+  const r = await analyzeVideo('https://youtu.be/bbbbbbbbbbb', 'k', fakeYouTube());
+  assert.equal(r.comments.top[0].text, 'Great video');
+  assert.equal(r.comments.questions.length, 1);
+  assert.deepEqual(r.video.tags, []);
+});
+
+test('live counts', async () => {
+  const { channelCounts } = await import('../src/yt.js');
+  const r = await channelCounts('@test', 'k', fakeYouTube({ subs: 640 }));
+  assert.equal(r.subscribers, 640);
+  assert.equal(r.exact, true);
+  assert.equal(r.views, 1000000);
+});
+
+test('like counts for a video', async () => {
+  const { videoCounts } = await import('../src/yt.js');
+  const r = await videoCounts('https://youtu.be/bbbbbbbbbbb', 'k', fakeYouTube());
+  assert.equal(r.likes, 1000);
+  assert.equal(r.views, 20000);
+  await assert.rejects(videoCounts('@test', 'k', fakeYouTube()), /not a channel/);
+});

@@ -1,0 +1,511 @@
+// Channel and video analysis using the official YouTube Data API v3,
+// plus public-page proof for monetization (see checker.js).
+import { parseInput, scrapeChannel, CheckError } from './checker.js';
+
+const API = 'https://www.googleapis.com/youtube/v3/';
+const DAY = 86400000;
+
+// Typical creator RPM (what the creator keeps per 1,000 views), in USD.
+// Real rates vary a lot by niche, audience country and season; these are wide public ranges.
+export const RPM = {
+  long: { low: 1, mid: 3, high: 6 },
+  short: { low: 0.03, mid: 0.06, high: 0.1 },
+};
+
+async function api(path, params, key, fetchFn) {
+  if (!key) throw new CheckError('The YouTube API key is not set up on this site yet.', 500);
+  const url = API + path + '?' + new URLSearchParams(params);
+  let res;
+  try {
+    res = await fetchFn(url, { headers: { 'X-goog-api-key': key, Accept: 'application/json' } });
+  } catch (e) {
+    throw new CheckError(`Could not reach the YouTube API (${e.message}).`, 502);
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const reason = data?.error?.errors?.[0]?.reason || '';
+    if (/quota/i.test(reason)) {
+      throw new CheckError('The daily YouTube API limit has been reached. It resets at midnight Pacific time.', 429);
+    }
+    if (/keyInvalid|API_KEY|forbidden|accessNotConfigured/i.test(reason + ' ' + (data?.error?.message || ''))) {
+      throw new CheckError('The YouTube API key is invalid or the YouTube Data API is not enabled for it.', 500);
+    }
+    if (res.status === 404 && path === 'playlistItems') return { items: [], missing: true };
+    throw new CheckError(`The YouTube API returned an error (HTTP ${res.status}).`, 502);
+  }
+  return data;
+}
+
+const num = (v) => (v == null ? null : Number(v));
+
+function seconds(iso) {
+  const m = String(iso || '').match(/P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
+  if (!m) return 0;
+  return (+m[1] || 0) * 86400 + (+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0);
+}
+
+const median = (a) => {
+  if (!a.length) return null;
+  const s = [...a].sort((x, y) => x - y);
+  const h = s.length >> 1;
+  const m = s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2;
+  return m >= 100 ? Math.round(m) : Math.round(m * 10) / 10;
+};
+
+const bestThumb = (t = {}) => (t.maxres || t.standard || t.high || t.medium || t.default || {}).url || null;
+
+// ---- Resolving a pasted link to a channel ID --------------------------------
+
+async function resolveChannelId(input, key, fetchFn) {
+  if (input.kind === 'video') {
+    const d = await api('videos', { part: 'snippet', id: input.id }, key, fetchFn);
+    const v = d.items?.[0];
+    if (!v) throw new CheckError('YouTube says this video does not exist or is private.', 404);
+    return v.snippet.channelId;
+  }
+  const path = new URL(input.url).pathname;
+  let m;
+  if ((m = path.match(/^\/channel\/(UC[\w-]{22})/))) return m[1];
+  let d;
+  if ((m = path.match(/^\/(@[^/]+)/))) d = await api('channels', { part: 'id', forHandle: decodeURIComponent(m[1]) }, key, fetchFn);
+  else if ((m = path.match(/^\/user\/([^/]+)/))) d = await api('channels', { part: 'id', forUsername: m[1] }, key, fetchFn);
+  if (d?.items?.[0]?.id) return d.items[0].id;
+  // /c/ custom URLs and old vanity URLs have no API lookup: read the channel ID from the page.
+  const page = await scrapeChannel(input.url, fetchFn).catch(() => null);
+  if (page?.id) return page.id;
+  throw new CheckError("Couldn't find this channel. Check the link, or paste a link to one of its videos.", 404);
+}
+
+// ---- Channel analysis --------------------------------------------------------
+
+async function recentVideos(channelId, uploads, key, fetchFn) {
+  const tail = channelId.slice(2);
+  const [list, shorts] = await Promise.all([
+    api('playlistItems', { part: 'contentDetails', playlistId: uploads, maxResults: 50 }, key, fetchFn),
+    // The channel's Shorts playlist (UUSH…) tells Shorts apart exactly; fall back to length if it is unavailable.
+    api('playlistItems', { part: 'contentDetails', playlistId: 'UUSH' + tail, maxResults: 50 }, key, fetchFn).catch(() => ({ missing: true })),
+  ]);
+  const ids = (list.items || []).map((i) => i.contentDetails.videoId);
+  if (!ids.length) return { videos: [], shortsMethod: 'none' };
+  const shortSet = shorts.missing ? null : new Set((shorts.items || []).map((i) => i.contentDetails.videoId));
+  const d = await api('videos', { part: 'snippet,statistics,contentDetails,liveStreamingDetails', id: ids.join(',') }, key, fetchFn);
+  const now = Date.now();
+  const videos = (d.items || []).map((v) => {
+    const dur = seconds(v.contentDetails.duration);
+    const published = v.snippet.publishedAt;
+    const ageDays = Math.max((now - Date.parse(published)) / DAY, 1 / 24);
+    const views = num(v.statistics.viewCount) ?? 0;
+    return {
+      id: v.id,
+      title: v.snippet.title,
+      published,
+      ageDays: Math.round(ageDays * 10) / 10,
+      duration: dur,
+      isShort: shortSet ? shortSet.has(v.id) : dur > 0 && dur <= 180,
+      isLive: !!v.liveStreamingDetails,
+      views,
+      likes: num(v.statistics.likeCount),
+      comments: num(v.statistics.commentCount),
+      viewsPerDay: Math.round(views / ageDays),
+      vph: Math.round((views / (ageDays * 24)) * 10) / 10,
+      thumb: bestThumb(v.snippet.thumbnails),
+    };
+  });
+  videos.sort((a, b) => Date.parse(b.published) - Date.parse(a.published));
+  return { videos, shortsMethod: shortSet ? 'exact' : 'by length (3 minutes or less)' };
+}
+
+function summarize(videos) {
+  const settled = videos.filter((v) => v.ageDays >= 3); // brand-new uploads haven't had time to gather views
+  const pick = (short) => settled.filter((v) => v.isShort === short).map((v) => v.views);
+  const last30 = videos.filter((v) => v.ageDays <= 30);
+  let perWeek = null;
+  if (videos.length >= 2) {
+    const span = (Date.parse(videos[0].published) - Date.parse(videos[videos.length - 1].published)) / DAY;
+    perWeek = Math.round((videos.length / Math.max(span / 7, 1)) * 10) / 10;
+  }
+  const longs = videos.filter((v) => !v.isShort);
+  const engage = longs.filter((v) => v.views > 0 && v.likes != null);
+  return {
+    sample: videos.length,
+    uploadsPerWeek: perWeek,
+    lastUpload: videos[0]?.published || null,
+    medianViewsLong: median(pick(false)),
+    medianViewsShort: median(pick(true)),
+    // Typical VPH: median views per hour since upload, over the same recent uploads.
+    medianVphLong: median(settled.filter((v) => !v.isShort).map((v) => v.vph)),
+    medianVphShort: median(settled.filter((v) => v.isShort).map((v) => v.vph)),
+    // Channel-wide pace: views per hour summed over every upload from the last 30 days.
+    recentVph: Math.round(videos.filter((v) => v.ageDays <= 30).reduce((s, v) => s + v.vph, 0)),
+    longCount: longs.length,
+    shortCount: videos.length - longs.length,
+    last30: {
+      uploads: last30.length,
+      longViews: last30.filter((v) => !v.isShort).reduce((s, v) => s + v.views, 0),
+      shortViews: last30.filter((v) => v.isShort).reduce((s, v) => s + v.views, 0),
+    },
+    likeRate: engage.length
+      ? Math.round((engage.reduce((s, v) => s + v.likes, 0) / engage.reduce((s, v) => s + v.views, 0)) * 10000) / 100
+      : null,
+  };
+}
+
+function earnings(stats, summary, verdict) {
+  const range = (longViews, shortViews) => {
+    const r = {};
+    for (const k of ['low', 'mid', 'high']) r[k] = Math.round((longViews / 1000) * RPM.long[k] + (shortViews / 1000) * RPM.short[k]);
+    return r;
+  };
+  const recent = range(summary.last30.longViews, summary.last30.shortViews);
+  // Lifetime: split total views by the long/short mix of recent videos' views.
+  let lifetime = null;
+  if (stats.views != null && summary.sample) {
+    const lv = summary.medianViewsLong ?? 0;
+    const sv = summary.medianViewsShort ?? 0;
+    const shortShare = lv * summary.longCount + sv * summary.shortCount
+      ? (sv * summary.shortCount) / (lv * summary.longCount + sv * summary.shortCount)
+      : 0;
+    lifetime = range(stats.views * (1 - shortShare), stats.views * shortShare);
+  }
+  return {
+    applies: verdict !== 'not_monetized',
+    recent30: recent,
+    lifetime,
+    rpm: RPM,
+    basis:
+      'Views on videos published in the last 30 days, times typical creator pay per 1,000 views. Older videos also keep earning, so real monthly income is usually higher than the 30-day figure.',
+  };
+}
+
+// The decision, from strongest proof down.
+function monetization(stats, scraped, madeForKids) {
+  const evidence = [];
+  const notes = [];
+  let verdict = 'unknown';
+  let detail = 'No public proof either way.';
+
+  const subs = stats.hidden ? null : stats.subscribers;
+  evidence.push({
+    label: 'Subscribers (500 needed to join, 1,000 for ad revenue)',
+    value: stats.hidden ? 'hidden by the channel' : subs.toLocaleString('en-US'),
+  });
+  if (scraped.error) {
+    evidence.push({ label: 'Channel page proof (flag, Join button)', value: 'couldn’t load: ' + scraped.error });
+  } else {
+    evidence.push({ label: "YouTube's monetization flag on the channel page", value: scraped.flag ?? 'not present' });
+    evidence.push({ label: 'Channel memberships “Join” button (Partner Program only)', value: scraped.joinButton ? 'found' : 'none found' });
+    evidence.push({ label: 'Channel “Store” tab (YouTube Shopping)', value: scraped.store ? 'found' : 'none found' });
+  }
+
+  if (scraped.flag === 'true' || scraped.flag === 'false') {
+    verdict = scraped.flag === 'true' ? 'monetized' : 'not_monetized';
+    detail = "Decided by YouTube's own monetization flag.";
+  } else if (scraped.joinButton) {
+    verdict = 'monetized';
+    detail = 'Proof: the channel offers memberships, which only Partner Program channels can.';
+    if (subs != null && subs < 1000) {
+      detail += ' With under 1,000 subscribers it is in the fan-funding tier and does not earn ad revenue.';
+    }
+  } else if (subs != null && subs < 500) {
+    verdict = 'not_monetized';
+    detail = 'Proof: under 500 subscribers, below the minimum to join the YouTube Partner Program.';
+  } else if (subs != null && subs < 1000) {
+    verdict = 'not_monetized';
+    detail = 'Proof: under 1,000 subscribers, so it cannot earn ad revenue. It may still be in the fan-funding tier.';
+  } else {
+    notes.push('Above the subscriber minimum but no public proof found. Many monetized channels don’t offer memberships, so this can’t be decided from outside.');
+  }
+  if (madeForKids) notes.push('This channel is set as made for kids: memberships are unavailable there, and ads are limited.');
+  if (verdict === 'not_monetized' && subs != null && subs < 1000) {
+    notes.push('Rare exception: a channel that was monetized and later fell below the minimum can stay in the program.');
+  }
+  return { verdict, detail, evidence, notes };
+}
+
+export async function analyzeChannel(raw, key, fetchFn = fetch, given = null) {
+  const input = given || parseInput(raw);
+  const id = await resolveChannelId(input, key, fetchFn);
+  const d = await api('channels', { part: 'snippet,statistics,contentDetails,status', id }, key, fetchFn);
+  const c = d.items?.[0];
+  if (!c) throw new CheckError('YouTube says this channel does not exist.', 404);
+
+  const stats = {
+    subscribers: num(c.statistics.subscriberCount),
+    hidden: !!c.statistics.hiddenSubscriberCount,
+    views: num(c.statistics.viewCount),
+    videos: num(c.statistics.videoCount),
+  };
+  const [{ videos, shortsMethod }, scraped] = await Promise.all([
+    recentVideos(id, c.contentDetails.relatedPlaylists.uploads, key, fetchFn),
+    scrapeChannel(`https://www.youtube.com/channel/${id}`, fetchFn).catch((e) => ({ error: e.message })),
+  ]);
+  const summary = summarize(videos);
+  const mon = monetization(stats, scraped, c.status?.madeForKids);
+
+  return {
+    ok: true,
+    checkedAt: new Date().toISOString(),
+    channel: {
+      id,
+      name: c.snippet.title,
+      handle: c.snippet.customUrl || null,
+      avatar: bestThumb(c.snippet.thumbnails),
+      country: c.snippet.country || null,
+      created: c.snippet.publishedAt,
+      url: `https://www.youtube.com/channel/${id}`,
+    },
+    stats,
+    summary,
+    shortsMethod,
+    monetization: mon,
+    verdict: mon.verdict,
+    earnings: earnings(stats, summary, mon.verdict),
+    videos,
+  };
+}
+
+export async function analyzeVideo(raw, key, fetchFn = fetch) {
+  const input = parseInput(raw);
+  if (input.kind !== 'video') throw new CheckError('Paste a link to a video or a Short, not a channel.');
+  const d = await api('videos', { part: 'snippet,statistics,contentDetails,status,liveStreamingDetails', id: input.id }, key, fetchFn);
+  const v = d.items?.[0];
+  if (!v) throw new CheckError('YouTube says this video does not exist or is private.', 404);
+
+  const [channel, talk] = await Promise.all([
+    analyzeChannel(null, key, fetchFn, { kind: 'channel', url: `https://www.youtube.com/channel/${v.snippet.channelId}` }),
+    videoComments(v.id, key, fetchFn),
+  ]);
+  const desc = v.snippet.description || '';
+  const fromList = channel.videos.find((x) => x.id === v.id);
+  const dur = seconds(v.contentDetails.duration);
+  const isShort = fromList ? fromList.isShort : dur > 0 && dur <= 180;
+  const views = num(v.statistics.viewCount) ?? 0;
+  const likes = num(v.statistics.likeCount);
+  const comments = num(v.statistics.commentCount);
+  const ageDays = Math.max((Date.now() - Date.parse(v.snippet.publishedAt)) / DAY, 1 / 24);
+  const base = isShort ? channel.summary.medianViewsShort : channel.summary.medianViewsLong;
+  const vph = Math.round((views / (ageDays * 24)) * 10) / 10;
+  // VPH falls as a video ages, so compare only with the channel's videos of a similar age.
+  const similar = channel.videos.filter((x) => x.id !== v.id && x.isShort === isShort && x.ageDays >= ageDays * 0.5 && x.ageDays <= ageDays * 3);
+  const fair = similar.length >= 3;
+  const baseVph = fair ? median(similar.map((x) => x.vph)) : null;
+  const peers = channel.videos.filter((x) => x.isShort === isShort);
+  const rank = peers.length ? peers.filter((x) => x.views > views).length + 1 : null;
+  const r = isShort ? RPM.short : RPM.long;
+
+  return {
+    ok: true,
+    checkedAt: new Date().toISOString(),
+    video: {
+      id: v.id,
+      title: v.snippet.title,
+      published: v.snippet.publishedAt,
+      ageDays: Math.round(ageDays * 10) / 10,
+      duration: dur,
+      isShort,
+      isLive: !!v.liveStreamingDetails,
+      madeForKids: !!v.status?.madeForKids,
+      thumb: bestThumb(v.snippet.thumbnails),
+      tags: v.snippet.tags || [],
+      titleLength: [...v.snippet.title].length,
+      description: {
+        length: desc.length,
+        hashtags: [...new Set(desc.match(/#[\p{L}\p{N}_]+/gu) || [])].slice(0, 20),
+        links: (desc.match(/https?:\/\/\S+/g) || []).length,
+        chapters: (desc.match(/^\s*\(?\d{1,2}:\d{2}(?::\d{2})?\)?\s/gm) || []).length >= 3,
+      },
+      url: `https://www.youtube.com/watch?v=${v.id}`,
+    },
+    stats: {
+      views,
+      likes,
+      comments,
+      viewsPerDay: Math.round(views / ageDays),
+      vph,
+      likeRate: likes != null && views ? Math.round((likes / views) * 10000) / 100 : null,
+      commentRate: comments != null && views ? Math.round((comments / views) * 10000) / 100 : null,
+    },
+    performance: {
+      channelMedian: base,
+      channelVph: baseVph,
+      vphMultiple: baseVph ? Math.round((vph / baseVph) * 100) / 100 : null,
+      vphBasis: fair
+        ? `${similar.length} of their videos of a similar age`
+        : null,
+      multiple: base ? Math.round((views / base) * 100) / 100 : null,
+      rank,
+      of: peers.length,
+      note: ageDays < 3 ? 'This video is under 3 days old, so it is still gathering views; compare again later.' : null,
+    },
+    earnings: {
+      applies: channel.verdict !== 'not_monetized',
+      low: Math.round((views / 1000) * r.low),
+      mid: Math.round((views / 1000) * r.mid),
+      high: Math.round((views / 1000) * r.high),
+    },
+    comments: talk,
+    channel: { ...channel.channel, stats: channel.stats, verdict: channel.verdict, detail: channel.monetization.detail },
+  };
+}
+
+// Top comments and viewer questions (no names: text and likes only).
+async function videoComments(id, key, fetchFn) {
+  let d;
+  try {
+    d = await api('commentThreads', { part: 'snippet', videoId: id, order: 'relevance', maxResults: 100, textFormat: 'plainText' }, key, fetchFn);
+  } catch {
+    return { disabled: true, top: [], questions: [] };
+  }
+  const all = (d.items || []).map((t) => {
+    const c = t.snippet.topLevelComment.snippet;
+    return { text: String(c.textDisplay || '').slice(0, 400), likes: c.likeCount || 0, replies: t.snippet.totalReplyCount || 0 };
+  });
+  const byLikes = (a, b) => b.likes - a.likes || b.replies - a.replies;
+  return {
+    disabled: false,
+    sampled: all.length,
+    top: [...all].sort(byLikes).slice(0, 6),
+    questions: all.filter((c) => /\?/.test(c.text) && c.text.length > 12).sort(byLikes).slice(0, 8),
+  };
+}
+
+// ---- Outlier finder -----------------------------------------------------------
+// An outlier is a video with far more views than its channel usually gets.
+// Score = video views ÷ the channel's average views per video (lifetime views ÷ video count).
+
+const PERIODS = { '7d': 7, '30d': 30, '90d': 90, '1y': 365, any: null };
+
+// Turns a video title into search words: drops hashtags, emoji, punctuation and filler.
+function titleQuery(title) {
+  const stop = new Set('a an the and or of to in on for with my your i you we it is are was this that how why what when who at by from vs'.split(' '));
+  const words = title
+    .replace(/#\S+/g, ' ')
+    .replace(/[^\p{L}\p{N}\s'-]/gu, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length > 1 && !stop.has(w.toLowerCase()));
+  return words.slice(0, 6).join(' ');
+}
+
+export async function findOutliers(opts, key, fetchFn = fetch) {
+  const mode = opts.mode || 'trending';
+  const region = /^[A-Z]{2}$/.test(opts.region || '') ? opts.region : 'US';
+  const format = ['long', 'short'].includes(opts.format) ? opts.format : 'any';
+  const days = PERIODS[opts.period] === undefined ? 30 : PERIODS[opts.period];
+  let query = (opts.q || '').trim().slice(0, 120);
+  let seed = null;
+  let ids = [];
+
+  if (mode === 'video') {
+    const input = parseInput(opts.video);
+    if (input.kind !== 'video') throw new CheckError('Paste a link to a video or a Short.');
+    const d = await api('videos', { part: 'snippet', id: input.id }, key, fetchFn);
+    const v = d.items?.[0];
+    if (!v) throw new CheckError('YouTube says this video does not exist or is private.', 404);
+    seed = { id: v.id, title: v.snippet.title, categoryId: v.snippet.categoryId };
+    if (!query) query = titleQuery(v.snippet.title) || v.snippet.title;
+  }
+
+  if (mode === 'trending') {
+    const params = { part: 'id', chart: 'mostPopular', regionCode: region, maxResults: 50 };
+    if (opts.category) params.videoCategoryId = opts.category;
+    const d = await api('videos', params, key, fetchFn);
+    ids = (d.items || []).map((i) => i.id);
+  } else {
+    if (!query) throw new CheckError('Type a topic to search for.');
+    const params = { part: 'id', type: 'video', q: query, maxResults: 50, regionCode: region, relevanceLanguage: opts.lang || 'en', order: opts.order === 'views' ? 'viewCount' : 'relevance' };
+    if (days) params.publishedAfter = new Date(Date.now() - days * DAY).toISOString();
+    if (format === 'short') params.videoDuration = 'short'; // under 4 minutes
+    if (format === 'long') params.videoDuration = 'medium'; // refined below
+    if (seed?.categoryId && opts.sameCategory !== '0') params.videoCategoryId = seed.categoryId;
+    const d = await api('search', params, key, fetchFn);
+    ids = (d.items || []).map((i) => i.id?.videoId).filter(Boolean);
+    if (format === 'long') {
+      const more = await api('search', { ...params, videoDuration: 'long' }, key, fetchFn).catch(() => ({ items: [] }));
+      ids = [...new Set([...ids, ...(more.items || []).map((i) => i.id?.videoId).filter(Boolean)])].slice(0, 50);
+    }
+  }
+  ids = ids.filter((id) => id !== seed?.id);
+  if (!ids.length) return { ok: true, mode, query, seed, results: [], checkedAt: new Date().toISOString() };
+
+  const vd = await api('videos', { part: 'snippet,statistics,contentDetails', id: ids.slice(0, 50).join(',') }, key, fetchFn);
+  const chIds = [...new Set((vd.items || []).map((v) => v.snippet.channelId))];
+  const cd = await api('channels', { part: 'snippet,statistics', id: chIds.slice(0, 50).join(',') }, key, fetchFn);
+  const chans = Object.fromEntries((cd.items || []).map((c) => [c.id, c]));
+  const now = Date.now();
+
+  let results = (vd.items || []).map((v) => {
+    const c = chans[v.snippet.channelId];
+    const views = num(v.statistics.viewCount) ?? 0;
+    const cViews = num(c?.statistics?.viewCount);
+    const cCount = num(c?.statistics?.videoCount);
+    const avg = cViews && cCount ? cViews / cCount : null;
+    const subs = c?.statistics?.hiddenSubscriberCount ? null : num(c?.statistics?.subscriberCount);
+    const ageDays = Math.max((now - Date.parse(v.snippet.publishedAt)) / DAY, 1 / 24);
+    const dur = seconds(v.contentDetails.duration);
+    return {
+      id: v.id,
+      title: v.snippet.title,
+      thumb: bestThumb(v.snippet.thumbnails),
+      published: v.snippet.publishedAt,
+      ageDays: Math.round(ageDays * 10) / 10,
+      duration: dur,
+      views,
+      viewsPerDay: Math.round(views / ageDays),
+      vph: Math.round((views / (ageDays * 24)) * 10) / 10,
+      channel: { id: v.snippet.channelId, name: v.snippet.channelTitle, subscribers: subs, avgViews: avg ? Math.round(avg) : null, videos: cCount, avatar: bestThumb(c?.snippet?.thumbnails) },
+      score: avg ? Math.round((views / avg) * 10) / 10 : null,
+      perSub: subs ? Math.round((views / subs) * 100) / 100 : null,
+    };
+  });
+  if (format === 'long') results = results.filter((r) => r.duration > 180);
+  if (format === 'short') results = results.filter((r) => r.duration > 0 && r.duration <= 180);
+  const minScore = Number(opts.min) || 0;
+  results = results.filter((r) => r.score == null || r.score >= minScore);
+  results.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
+
+  return { ok: true, mode, query, seed, region, period: days, results, checkedAt: new Date().toISOString() };
+}
+
+// ---- Live counter -------------------------------------------------------------
+// Lightweight: one API unit per call. Subscriber counts over 1,000 are rounded by YouTube.
+export async function channelCounts(raw, key, fetchFn = fetch) {
+  const input = parseInput(raw);
+  const id = await resolveChannelId(input, key, fetchFn);
+  const d = await api('channels', { part: 'snippet,statistics', id }, key, fetchFn);
+  const c = d.items?.[0];
+  if (!c) throw new CheckError('YouTube says this channel does not exist.', 404);
+  const subs = c.statistics.hiddenSubscriberCount ? null : num(c.statistics.subscriberCount);
+  return {
+    ok: true,
+    id,
+    name: c.snippet.title,
+    avatar: bestThumb(c.snippet.thumbnails),
+    subscribers: subs,
+    exact: subs != null && subs < 1000,
+    views: num(c.statistics.viewCount),
+    videos: num(c.statistics.videoCount),
+    at: new Date().toISOString(),
+  };
+}
+
+// Likes, views and live viewers for one video or live stream (one API unit).
+export async function videoCounts(raw, key, fetchFn = fetch) {
+  const input = parseInput(raw);
+  if (input.kind !== 'video') throw new CheckError('Paste a link to your live stream or video, not a channel.');
+  const d = await api('videos', { part: 'snippet,statistics,liveStreamingDetails', id: input.id }, key, fetchFn);
+  const v = d.items?.[0];
+  if (!v) throw new CheckError('YouTube says this video does not exist or is private.', 404);
+  const live = v.liveStreamingDetails || null;
+  return {
+    ok: true,
+    id: v.id,
+    title: v.snippet.title,
+    thumb: bestThumb(v.snippet.thumbnails),
+    likes: num(v.statistics.likeCount), // null when the creator hides likes
+    views: num(v.statistics.viewCount),
+    comments: num(v.statistics.commentCount),
+    isLive: v.snippet.liveBroadcastContent === 'live',
+    watching: live?.concurrentViewers != null ? num(live.concurrentViewers) : null,
+    at: new Date().toISOString(),
+  };
+}

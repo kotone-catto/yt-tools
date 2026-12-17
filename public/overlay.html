@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Live counter</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,500..900&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font-family:Archivo,system-ui,sans-serif;display:flex;align-items:center;justify-content:center;overflow:hidden;background:transparent}
+.box{display:flex;align-items:center;gap:.6em;padding:.5em .9em;border-radius:.5em;font-size:var(--size,48px)}
+.dark .box{background:#0f0f0f;color:#fff}
+.light .box{background:#fff;color:#0f0f0f}
+.clear .box{background:transparent;color:#fff;text-shadow:0 2px 8px rgba(0,0,0,.6)}
+img{width:1.6em;height:1.6em;border-radius:50%;flex:none}
+.rows{display:grid;gap:.1em}
+.row{display:flex;align-items:baseline;gap:.35em;white-space:nowrap}
+.n{font-weight:900;font-stretch:115%;font-variant-numeric:tabular-nums;line-height:1}
+.l{font-size:.4em;font-weight:600;opacity:.75}
+.sub .n{font-size:1em}.view .n{font-size:.6em}
+.goal{margin-top:.25em;font-size:.32em;font-weight:600}
+.track{height:.6em;border-radius:.3em;background:rgba(127,127,127,.35);overflow:hidden;margin-top:.25em;width:14em}
+.track i{display:block;height:100%;background:#e4002b;transition:width 1.2s}
+.err{font-size:16px;color:#e4002b;background:#fff;padding:8px 12px;border-radius:6px}
+</style>
+</head>
+<body>
+<div class="box" id="box"><span class="l">Loading…</span></div>
+<script>
+{
+// Two kinds: ?c=channel (subscribers, views) or ?v=video (likes, views, watching now).
+// ?show=a,b lists what to show; the first one is the main number and the one the goal tracks.
+const q = new URLSearchParams(location.search);
+const video = q.get('v') || '';
+const channel = q.get('c') || '';
+const isVideo = !!video;
+const LABELS = { subs: 'subscribers', views: 'views', likes: 'likes', watching: 'watching now' };
+const allowed = isVideo ? ['likes', 'views', 'watching'] : ['subs', 'views'];
+let show = (q.get('show') || '').split(',').filter((k) => allowed.includes(k));
+if (!show.length) show = [allowed[0]];
+const goal = Math.max(0, Number(q.get('goal')) || 0);
+document.body.className = ['dark', 'light', 'clear'].includes(q.get('theme')) ? q.get('theme') : 'dark';
+// Preview only: a checkerboard shows what is see-through. Stream links never include this.
+if (q.get('preview') === '1') document.body.style.background = 'repeating-conic-gradient(#888 0 25%, #666 0 50%) 0 0 / 24px 24px';
+document.documentElement.style.setProperty('--size', Math.min(200, Math.max(16, Number(q.get('size')) || 48)) + 'px');
+const box = document.getElementById('box');
+const fmt = (n) => Math.round(n).toLocaleString('en-US');
+const els = {}, shown = {};
+let built = false, goalEl = null;
+
+function build(d) {
+  box.replaceChildren();
+  const pic = isVideo ? null : d.avatar;
+  if (q.get('avatar') !== '0' && /^https:\/\//.test(pic || '')) {
+    const img = document.createElement('img'); img.src = pic; img.alt = ''; img.referrerPolicy = 'no-referrer'; box.append(img);
+  }
+  const rows = document.createElement('div'); rows.className = 'rows';
+  show.forEach((k, i) => {
+    const r = document.createElement('div'); r.className = 'row ' + (i === 0 ? 'sub' : 'view');
+    r.innerHTML = '<span class="n"></span><span class="l"></span>';
+    r.lastChild.textContent = LABELS[k];
+    rows.append(r); els[k] = r.firstChild;
+  });
+  if (goal) {
+    goalEl = document.createElement('div'); goalEl.className = 'goal';
+    goalEl.innerHTML = '<span></span><div class="track"><i></i></div>';
+    rows.append(goalEl);
+  }
+  box.append(rows); built = true;
+}
+
+function tween(el, from, to) {
+  if (!el) return;
+  if (from == null || to == null || from === to) { el.textContent = to == null ? '—' : fmt(to); return; }
+  const t0 = performance.now(), dur = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1500;
+  const step = (t) => { const k = dur ? Math.min(1, (t - t0) / dur) : 1; el.textContent = fmt(from + (to - from) * (1 - (1 - k) ** 3)); if (k < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
+
+async function tick() {
+  try {
+    const url = isVideo ? '/api/likes?url=' + encodeURIComponent(video) : '/api/counts?url=' + encodeURIComponent(channel);
+    const d = await (await fetch(url)).json();
+    if (!d.ok) throw new Error(d.error);
+    const values = { subs: d.subscribers, views: d.views, likes: d.likes, watching: d.watching };
+    if (!built) build(d);
+    for (const k of show) { tween(els[k], shown[k], values[k]); shown[k] = values[k]; }
+    const main = values[show[0]];
+    if (goalEl && main != null) {
+      const pct = Math.min(100, (main / goal) * 100);
+      goalEl.firstChild.textContent = main >= goal ? `Goal reached: ${fmt(goal)} ${LABELS[show[0]]}!` : `Goal: ${fmt(goal)} ${LABELS[show[0]]} · ${pct.toFixed(1)}%`;
+      goalEl.querySelector('i').style.width = pct + '%';
+    }
+  } catch (e) {
+    if (!built) { box.innerHTML = '<span class="err"></span>'; box.firstChild.textContent = (video || channel) ? (e.message || 'Could not load.') : 'Add ?c=@yourchannel or ?v=videolink to the address.'; }
+  }
+}
+tick();
+if (video || channel) setInterval(tick, isVideo ? 30000 : 60000);
+}
+</script>
+</body>
+</html>

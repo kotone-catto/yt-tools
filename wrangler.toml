@@ -1,0 +1,11 @@
+name = "yt-monetization-checker"
+main = "src/worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+# Keep SITE_NAME and CREDIT set in the Cloudflare dashboard when redeploying.
+keep_vars = true
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]

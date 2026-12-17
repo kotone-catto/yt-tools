@@ -1,0 +1,93 @@
+import { CheckError, parseInput } from './checker.js';
+import { analyzeChannel, analyzeVideo, findOutliers, channelCounts, videoCounts } from './yt.js';
+
+const CACHE_SECONDS = 60 * 60;
+const VIDEO_CACHE_SECONDS = 10 * 60; // videos change fast: reuse for 10 minutes only // reuse a result for 1 hour, so numbers stay fresh but YouTube is asked less
+
+const json = (body, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+  });
+
+const ROUTES = {
+  '/api/channel': analyzeChannel,
+  '/api/video': analyzeVideo,
+  '/api/outliers': true,
+  '/api/counts': true,
+  '/api/likes': true,
+};
+
+async function cachedKey(name, run, ttl = CACHE_SECONDS) {
+  const cache = typeof caches !== 'undefined' ? caches.default : null;
+  if (!cache) return run();
+  const key = new Request('https://cache.internal/' + encodeURIComponent(name));
+  const hit = await cache.match(key);
+  if (hit) return hit.json();
+  const result = await run();
+  await cache.put(key, new Response(JSON.stringify(result), { headers: { 'cache-control': `public, max-age=${ttl}` } }));
+  return result;
+}
+
+// "Right now" VPH: remember a video's view count, and on the next check measure views gained per hour since then.
+async function liveVph(result) {
+  const cache = typeof caches !== 'undefined' ? caches.default : null;
+  if (!cache || !result?.video) return result;
+  const key = new Request('https://cache.internal/snap/' + result.video.id);
+  const now = Date.now();
+  const views = result.stats.views;
+  const prev = await cache.match(key).then((r) => r && r.json()).catch(() => null);
+  const mins = prev ? (now - prev.at) / 60000 : 0;
+  if (prev && mins >= 10 && views >= prev.views) {
+    result.stats.liveVph = Math.round(((views - prev.views) / (mins / 60)) * 10) / 10;
+    result.stats.liveMinutes = Math.round(mins);
+  }
+  if (!prev || mins >= 10) {
+    await cache.put(key, new Response(JSON.stringify({ views, at: now }), { headers: { 'cache-control': 'public, max-age=172800' } }));
+  }
+  return result;
+}
+
+async function cached(name, raw, run) {
+  const cache = typeof caches !== 'undefined' ? caches.default : null; // Cloudflare only
+  if (!cache) return run();
+  const p = parseInput(raw); // friendly error for bad links before anything is fetched
+  const key = new Request(`https://cache.internal${name}/${p.kind}/${encodeURIComponent(p.id || p.url.toLowerCase())}`);
+  const hit = await cache.match(key);
+  if (hit) return hit.json();
+  const result = await run();
+  const ttl = name === '/api/video' ? VIDEO_CACHE_SECONDS : CACHE_SECONDS;
+  await cache.put(key, new Response(JSON.stringify(result), { headers: { 'cache-control': `public, max-age=${ttl}` } }));
+  return result;
+}
+
+export async function handle(request, env = {}) {
+  const url = new URL(request.url);
+  // Site name and credit line, editable in Cloudflare → Settings → Variables (SITE_NAME, CREDIT).
+  if (url.pathname === '/api/config') {
+    return json({ ok: true, name: env.SITE_NAME || 'YT Tools', credit: env.CREDIT ?? 'Made with love by catto' });
+  }
+  const route = ROUTES[url.pathname];
+  if (!route) return null; // not an API call: static files are served elsewhere
+  const raw = url.searchParams.get('url');
+  try {
+    if (url.pathname === '/api/likes') {
+      const p = parseInput(raw);
+      return json(await cachedKey('/api/likes/' + (p.id || p.url), () => videoCounts(raw, env.YT_API_KEY), 30));
+    }
+    if (url.pathname === '/api/counts') {
+      // Shared 60-second cache: many viewers of one overlay cost one API call a minute.
+      const p = parseInput(raw);
+      return json(await cachedKey('/api/counts/' + (p.id || p.url.toLowerCase()), () => channelCounts(raw, env.YT_API_KEY), 60));
+    }
+    if (url.pathname === '/api/outliers') {
+      const o = Object.fromEntries(url.searchParams);
+      return json(await cachedKey('/api/outliers?' + new URLSearchParams(Object.entries(o).sort()).toString().toLowerCase(), () => findOutliers(o, env.YT_API_KEY)));
+    }
+    const run = url.pathname === '/api/video' ? async () => liveVph(await route(raw, env.YT_API_KEY)) : () => route(raw, env.YT_API_KEY);
+    return json(await cached(url.pathname, raw, run));
+  } catch (e) {
+    const known = e instanceof CheckError;
+    return json({ ok: false, error: known ? e.message : 'Unexpected error: ' + e.message }, known ? e.status : 500);
+  }
+}
