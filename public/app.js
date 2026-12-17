@@ -449,6 +449,28 @@ function thumbDownload(v) {
   return `<a class="copy dl" href="/api/img?u=${encodeURIComponent(t.url)}&dl=${encodeURIComponent(v.title || 'thumbnail')}" download="${esc(fileName(v.title))}.jpg">${DL_ICON}Download thumbnail${size ? ` <small>${size}</small>` : ''}</a>${small ? '<small class="muted dl-note">This is the biggest size YouTube has for this video.</small>' : ''}`;
 }
 const fileName = (t) => ((t || '').normalize('NFKD').replace(/[^\w .()-]+/g, '-').replace(/-{2,}/g, '-').trim().slice(0, 80) || 'thumbnail');
+// Save the thumbnail straight to the device. Phones get the share sheet (with "Save Image");
+// computers save the file. If anything fails, the plain link still downloads it.
+document.addEventListener('click', async (e) => {
+  const a = e.target.closest('a.dl'); if (!a) return;
+  e.preventDefault();
+  const label = a.innerHTML; a.setAttribute('aria-busy', 'true');
+  try {
+    const r = await fetch(a.href); if (!r.ok) throw new Error();
+    const blob = await r.blob(), name = a.getAttribute('download') || 'thumbnail.jpg';
+    const file = new File([blob], name, { type: blob.type || 'image/jpeg' });
+    const phone = matchMedia('(pointer: coarse)').matches;
+    if (phone && navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); } catch (err) { if (err.name !== 'AbortError') throw err; }
+    } else {
+      const u = URL.createObjectURL(blob), t = document.createElement('a');
+      t.href = u; t.download = name; document.body.append(t); t.click(); t.remove();
+      setTimeout(() => URL.revokeObjectURL(u), 10000);
+      a.innerHTML = DL_ICON + 'Saved'; setTimeout(() => { a.innerHTML = label; }, 1800);
+    }
+  } catch { location.href = a.href; }
+  finally { a.removeAttribute('aria-busy'); }
+});
 const DL_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>';
 
 function videoMonHtml(d) {
