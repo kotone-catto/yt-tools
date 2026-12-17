@@ -71,10 +71,12 @@ const VIEWS = ['check', 'compare', 'video', 'outliers', 'thumbnails', 'counter',
 function route() {
   const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'check';
   for (const x of VIEWS) $('view-' + x).hidden = x !== v;
-  document.querySelectorAll('.tabs a').forEach((a) => (a.getAttribute('href') === '#' + v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+  document.querySelectorAll('.tabs a, .tabbar a').forEach((a) => (a.getAttribute('href') === '#' + v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
   // On narrow screens, scroll the tab row so the current section's tab is visible.
-  const cur = document.querySelector('.tabs a[aria-current]'), row = document.querySelector('.tabs');
-  if (cur && row && (cur.offsetLeft < row.scrollLeft || cur.offsetLeft + cur.offsetWidth > row.scrollLeft + row.clientWidth)) row.scrollLeft = cur.offsetLeft - 16;
+  for (const row of document.querySelectorAll('.tabs, .tabbar')) {
+    const cur = row.querySelector('a[aria-current]');
+    if (cur && (cur.offsetLeft < row.scrollLeft || cur.offsetLeft + cur.offsetWidth > row.scrollLeft + row.clientWidth)) row.scrollLeft = cur.offsetLeft - 16;
+  }
   if (a11yFocus) $('view-' + v).querySelector('h1').focus?.();
 }
 let a11yFocus = false;
@@ -616,6 +618,8 @@ $('calc-load').addEventListener('submit', (ev) => {
 });
 
 // ---------- start ----------
+// Phones get a floating tab bar at the bottom: a copy of the header's tabs, placed outside the header so its glass blurs the page behind it.
+{ const bar = document.querySelector('.tabs').cloneNode(true); bar.className = 'tabbar'; bar.setAttribute('aria-label', 'Sections'); document.body.append(bar); }
 // Light / dark. By default the site follows the device; picking the device's own look
 // goes back to following it. The choice is remembered only in this browser.
 const deviceDark = matchMedia('(prefers-color-scheme: dark)');
@@ -637,6 +641,14 @@ function setTheme(m) {
 document.querySelectorAll('[data-mode-set]').forEach((b) => b.addEventListener('click', () => setTheme(b.dataset.modeSet)));
 deviceDark.addEventListener('change', paintThemeButtons);
 paintThemeButtons();
+// Glass style: Clear (default), Frosted, Tinted or Solid. Remembered only in this browser.
+{ const pick = $('glass-style');
+  pick.value = document.documentElement.dataset.glass || 'clear';
+  pick.addEventListener('change', () => {
+    const g = pick.value;
+    if (g === 'clear') delete document.documentElement.dataset.glass; else document.documentElement.dataset.glass = g;
+    try { g === 'clear' ? localStorage.removeItem('ytt-glass') : localStorage.setItem('ytt-glass', g); } catch {}
+  }); }
 fetch('/api/config').then((r) => r.json()).then((c) => {
   if (!c.ok) return;
   $('site-name').textContent = c.name;

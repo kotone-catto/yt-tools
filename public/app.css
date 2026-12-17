@@ -47,8 +47,8 @@ a{color:inherit}
 /* header */
 .top{position:sticky;top:10px;z-index:5;margin:10px 10px 0}
 .top .wrap{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:'brand tabs mode';align-items:center;gap:14px;padding:8px 12px 8px 18px}
-.brand{grid-area:brand}.tabs{grid-area:tabs}.mode{grid-area:mode}
-@media(max-width:1060px){.top .wrap{grid-template-areas:'brand mode' 'tabs tabs';grid-template-columns:minmax(0,1fr) auto;gap:6px 12px}}
+.brand{grid-area:brand}.tabs{grid-area:tabs}
+@media(max-width:1280px){.top .wrap{grid-template-areas:'brand mode' 'tabs tabs';grid-template-columns:minmax(0,1fr) auto;gap:6px 12px}}
 .brand{font-weight:700;letter-spacing:-.02em;text-decoration:none;font-size:18px;display:grid;line-height:1.2}
 .credit{font-size:11.5px;font-weight:500;letter-spacing:0;color:var(--mute)}
 .credit::after,.credit-foot::after{content:' \2665';color:var(--red)}
@@ -276,4 +276,160 @@ button.chip{cursor:pointer}
   h1{margin-top:28px}
   .panel,.vhead{padding:16px}
   .verdict{padding:20px;align-items:flex-start}.verdict svg{width:34px;height:34px;margin-top:4px}
+}
+
+
+/* ===== Liquid glass, closer to iOS =====
+   Thick glass look: light tint, strong blur and color, a bright rim along the top edge,
+   a soft inner shine, and a colorful wallpaper behind everything. */
+:root{
+  --bg:light-dark(#dfe6f3,#04040a);
+  --wall:
+    radial-gradient(38% 34% at 8% 6%,light-dark(rgba(255,159,10,.55),rgba(255,55,95,.34)),transparent 72%),
+    radial-gradient(42% 38% at 96% 14%,light-dark(rgba(0,122,255,.55),rgba(10,132,255,.42)),transparent 72%),
+    radial-gradient(46% 40% at 30% 62%,light-dark(rgba(255,55,95,.30),rgba(191,90,242,.30)),transparent 72%),
+    radial-gradient(50% 45% at 80% 96%,light-dark(rgba(175,82,222,.50),rgba(94,92,230,.38)),transparent 72%);
+  --tint:light-dark(rgba(255,255,255,.34),rgba(255,255,255,.085));
+  --tint2:light-dark(rgba(255,255,255,.16),rgba(255,255,255,.03));
+  --rim-a:light-dark(rgba(255,255,255,.98),rgba(255,255,255,.50));
+  --rim-b:light-dark(rgba(255,255,255,.30),rgba(255,255,255,.06));
+  --gshadow:0 12px 34px light-dark(rgba(30,40,90,.16),rgba(0,0,0,.55)),0 2px 6px light-dark(rgba(30,40,90,.08),rgba(0,0,0,.35));
+  --gfilter:blur(22px) saturate(210%) brightness(1.07);
+  --glass:var(--tint);
+  --card:light-dark(rgba(255,255,255,.30),rgba(255,255,255,.06));
+  --edge:transparent;
+}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--gfilter:blur(22px) saturate(190%) brightness(.9)}}
+:root[data-theme=dark]{--gfilter:blur(22px) saturate(190%) brightness(.9)}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){:root{--tint:light-dark(rgba(250,250,253,.94),rgba(30,30,36,.94));--tint2:var(--tint);--card:light-dark(#eef0f5,#2a2a31)}}
+@media(prefers-reduced-transparency:reduce){:root{--tint:light-dark(#fafafd,#1e1e24);--tint2:var(--tint);--card:light-dark(#eef0f5,#2a2a31);--gfilter:none}}
+body::before{background:var(--wall),var(--bg)}
+
+/* shared glass surface */
+.top,.ask,.grid-in,#o-form,.panel,.card,.ctr,.lab .slots,.lab .fields,.calc .fields,.scroll:has(table),.bars>div,.vhead,.foot,.seg,.mode,.modes,
+button:not(.chip):not(.x),.tabs a[aria-current=page],.tile,.chip,.verdict,.err,.note{
+  position:relative;isolation:isolate;border:0!important;
+  background:linear-gradient(160deg,var(--tint),var(--tint2));
+  -webkit-backdrop-filter:var(--gfilter);backdrop-filter:var(--gfilter);
+  box-shadow:var(--gshadow),inset 0 1px 1px var(--rim-a),inset 0 -1px 1px var(--rim-b),inset 0 0 18px light-dark(rgba(255,255,255,.18),rgba(255,255,255,.04));
+}
+/* rim light: a thin bright edge, brightest at the top */
+.top::before,.ask::before,.grid-in::before,#o-form::before,.panel::before,.card::before,.ctr::before,.lab .slots::before,.lab .fields::before,.calc .fields::before,.scroll:has(table)::before,.bars>div::before,.vhead::before,.foot::before,.seg::before,.mode::before,
+button:not(.chip):not(.x)::before,.tabs a[aria-current=page]::before,.tile::before,.verdict::before,.chip::before{
+  content:'';position:absolute;inset:0;border-radius:inherit;padding:1.2px;pointer-events:none;z-index:-1;
+  background:linear-gradient(170deg,var(--rim-a) 0%,var(--rim-b) 35%,transparent 55%,var(--rim-b) 85%,light-dark(rgba(255,255,255,.7),rgba(255,255,255,.22)) 100%);
+  -webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);
+}
+/* inner surfaces don't blur again (that's slow and looks muddy) */
+.panel .tile,.panel .card,.ctr .card,.ctr .ask,.calc .card,.vhead .note,.panel .note,.card .note,#o-form .seg,.chip,.tile,.note,.err{-webkit-backdrop-filter:none;backdrop-filter:none}
+.tile,.panel .card,.ctr .card,.calc .card,.note{background:linear-gradient(160deg,light-dark(rgba(255,255,255,.42),rgba(255,255,255,.07)),light-dark(rgba(255,255,255,.18),rgba(255,255,255,.025)))}
+
+/* shapes */
+.panel{border-radius:0 0 28px 28px}
+.card,.ctr,.lab .slots,.lab .fields,.calc .fields,.scroll:has(table),.bars>div,.vhead,.foot,.grid-in,#o-form{border-radius:28px}
+.tile{border-radius:20px}
+.top{border-radius:26px}
+
+/* primary buttons: tinted glass */
+button:not(.chip):not(.x){background:linear-gradient(160deg,light-dark(rgba(0,122,255,.88),rgba(10,132,255,.80)),light-dark(rgba(0,100,230,.92),rgba(0,95,220,.85)));color:#fff;
+  box-shadow:0 8px 22px light-dark(rgba(0,122,255,.32),rgba(10,132,255,.35)),inset 0 1px 1px rgba(255,255,255,.65),inset 0 -1px 1px rgba(255,255,255,.18)}
+/* secondary buttons and chips: clear glass */
+.acts button,.ex button,button.ghost,.chip,.slot .x,.copy{background:linear-gradient(160deg,var(--tint),var(--tint2))!important;color:var(--ink)!important;box-shadow:var(--gshadow),inset 0 1px 1px var(--rim-a),inset 0 -1px 1px var(--rim-b)!important}
+.copy{color:var(--accent)!important;font-weight:600}
+
+/* segmented controls: clear track, a glass "lens" on the chosen option */
+.seg,.mode,.modes{background:linear-gradient(160deg,var(--tint2),light-dark(rgba(255,255,255,.08),rgba(255,255,255,.02)))!important;padding:4px}
+.seg button,.mode button{background:none!important;box-shadow:none!important;color:var(--ink)!important;min-height:34px}
+.seg button::before,.mode button::before{display:none}
+.seg button.on,.mode button[aria-pressed=true]{background:linear-gradient(160deg,light-dark(rgba(255,255,255,.95),rgba(255,255,255,.22)),light-dark(rgba(255,255,255,.7),rgba(255,255,255,.1)))!important;
+  box-shadow:0 4px 12px light-dark(rgba(0,0,0,.14),rgba(0,0,0,.45)),inset 0 1px 1px rgba(255,255,255,.9),inset 0 -1px 1px light-dark(rgba(0,0,0,.04),rgba(255,255,255,.1))!important}
+
+/* tabs */
+.tabs a[aria-current=page]{background:linear-gradient(160deg,light-dark(rgba(255,255,255,.9),rgba(255,255,255,.2)),light-dark(rgba(255,255,255,.55),rgba(255,255,255,.08)))}
+.tabbar{display:none}
+.ti{display:none;width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+/* fields as glass wells */
+input,select{background:light-dark(rgba(255,255,255,.45),rgba(255,255,255,.07));border:1px solid light-dark(rgba(255,255,255,.7),rgba(255,255,255,.1));box-shadow:inset 0 1px 3px light-dark(rgba(0,0,0,.06),rgba(0,0,0,.4))}
+.ask input{box-shadow:none;border:0}
+
+/* verdict: tinted glass */
+.verdict{border-radius:28px 28px 0 0}
+.verdict.monetized{background:linear-gradient(150deg,rgba(52,199,89,.88),rgba(36,150,70,.82))}
+.verdict.likely{background:linear-gradient(150deg,rgba(76,195,138,.85),rgba(40,140,100,.8))}
+.verdict.unknown{background:linear-gradient(150deg,rgba(255,159,10,.88),rgba(220,110,0,.82))}
+.verdict.unlikely{background:linear-gradient(150deg,rgba(142,142,147,.85),rgba(99,99,102,.82))}
+.verdict.not_monetized{background:linear-gradient(150deg,rgba(99,99,102,.9),rgba(58,58,60,.88))}
+.verdict.monetized,.verdict.likely,.verdict.unknown,.verdict.unlikely,.verdict.not_monetized{box-shadow:var(--gshadow),inset 0 1px 1px rgba(255,255,255,.7),inset 0 -1px 1px rgba(255,255,255,.2)}
+.conf{background:rgba(255,255,255,.25);box-shadow:inset 0 1px 1px rgba(255,255,255,.6)}
+
+/* errors and notes */
+.err{background:linear-gradient(160deg,light-dark(rgba(255,59,48,.16),rgba(255,69,58,.2)),light-dark(rgba(255,59,48,.08),rgba(255,69,58,.1)))}
+
+/* phones: large title, header melts into the wallpaper, floating tab bar at the bottom */
+@media(max-width:700px){
+  body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
+  .top{position:relative;z-index:30;isolation:auto;margin:calc(8px + env(safe-area-inset-top)) 8px 0;background:none!important;box-shadow:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+  .top::before{display:none}
+  .top .wrap{grid-template-areas:'brand mode';grid-template-columns:minmax(0,1fr) auto;padding:4px 6px}
+  .top .tabs{display:none}
+  .tabbar{display:flex;position:fixed;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));z-index:40;padding:6px;gap:2px;border-radius:999px;overflow-x:auto;scrollbar-width:none;
+    background:linear-gradient(160deg,light-dark(rgba(255,255,255,.62),rgba(44,44,52,.62)),light-dark(rgba(255,255,255,.40),rgba(30,30,36,.50)));
+    -webkit-backdrop-filter:blur(26px) saturate(200%);backdrop-filter:blur(26px) saturate(200%);
+    box-shadow:0 14px 40px light-dark(rgba(30,40,90,.22),rgba(0,0,0,.6)),inset 0 1px 1px var(--rim-a),inset 0 -1px 1px var(--rim-b)}
+  .tabbar::-webkit-scrollbar{display:none}
+  .tabbar a{flex:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-width:66px;min-height:54px;padding:6px 8px;border-radius:999px;text-decoration:none;font-size:10.5px;font-weight:600;color:var(--mute);white-space:nowrap}
+  .tabbar a[aria-current=page]{color:var(--accent);background:linear-gradient(160deg,light-dark(rgba(255,255,255,.95),rgba(255,255,255,.2)),light-dark(rgba(255,255,255,.65),rgba(255,255,255,.08)));box-shadow:0 3px 10px light-dark(rgba(0,0,0,.1),rgba(0,0,0,.4)),inset 0 1px 1px rgba(255,255,255,.9)}
+  .tabbar .ti{display:block}
+  h1{font-size:34px;letter-spacing:-.03em;margin-top:18px}
+}
+
+
+/* ===== Glass styles: Clear (default), Frosted, Tinted, Solid =====
+   Each style only sets these variables; the surfaces above read them. */
+:root{
+  --gbright:1.05;
+  --tint:light-dark(rgba(255,255,255,.12),rgba(255,255,255,.05));
+  --tint2:light-dark(rgba(255,255,255,.04),rgba(255,255,255,.012));
+  --gblur:3px;--gsat:165%;
+  --bar1:light-dark(rgba(255,255,255,.55),rgba(40,40,48,.55));--bar2:light-dark(rgba(255,255,255,.34),rgba(26,26,32,.45));--barblur:24px;
+  --shine:light-dark(rgba(255,255,255,.38),rgba(255,255,255,.10));
+  --bevel:inset 0 1.5px 0 var(--rim-a),inset 0 -1px 0 var(--rim-b),inset 1.2px 0 0 light-dark(rgba(255,255,255,.45),rgba(255,255,255,.12)),inset -1.2px 0 0 light-dark(rgba(255,255,255,.25),rgba(255,255,255,.06)),inset 0 -14px 24px -16px light-dark(rgba(20,30,80,.22),rgba(0,0,0,.55));
+  --gfilter:blur(var(--gblur)) saturate(var(--gsat)) brightness(var(--gbright));
+}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--gbright:.96}}
+:root[data-theme=dark]{--gbright:.96}
+:root[data-glass=frosted]{--tint:light-dark(rgba(255,255,255,.36),rgba(255,255,255,.09));--tint2:light-dark(rgba(255,255,255,.18),rgba(255,255,255,.03));--gblur:24px;--gsat:200%;--bar1:light-dark(rgba(255,255,255,.62),rgba(44,44,52,.62));--bar2:light-dark(rgba(255,255,255,.42),rgba(30,30,36,.5));--barblur:26px;--shine:light-dark(rgba(255,255,255,.22),rgba(255,255,255,.06))}
+:root[data-glass=tinted]{--tint:light-dark(rgba(0,122,255,.14),rgba(10,132,255,.16));--tint2:light-dark(rgba(175,82,222,.08),rgba(94,92,230,.08));--gblur:10px;--gsat:220%;--bar1:light-dark(rgba(220,235,255,.6),rgba(20,40,80,.55));--bar2:light-dark(rgba(235,225,255,.42),rgba(30,25,60,.45));--barblur:20px}
+:root[data-glass=solid]{--tint:light-dark(#fbfbfd,#1c1c21);--tint2:light-dark(#f4f5f9,#18181c);--gfilter:none;--bar1:light-dark(#fbfbfd,#1c1c21);--bar2:light-dark(#f4f5f9,#18181c);--barblur:0px;--shine:transparent;--card:light-dark(#eef0f5,#26262c)}
+@media(prefers-reduced-transparency:reduce){:root:not([data-glass]){--tint:light-dark(#fbfbfd,#1c1c21);--tint2:light-dark(#f4f5f9,#18181c);--gfilter:none;--bar1:light-dark(#fbfbfd,#1c1c21);--bar2:var(--bar1);--barblur:0px;--shine:transparent}}
+
+/* thick-glass edges and a soft shine across the top */
+.top,.ask,.grid-in,#o-form,.panel,.card,.ctr,.lab .slots,.lab .fields,.calc .fields,.scroll:has(table),.bars>div,.vhead,.foot,.tile,.chip,.acts button,.ex button{
+  box-shadow:var(--gshadow),var(--bevel)!important}
+.ask::after,.grid-in::after,#o-form::after,.card::after,.ctr::after,.lab .slots::after,.lab .fields::after,.calc .fields::after,.scroll:has(table)::after,.bars>div::after,.vhead::after,.tile::after,.panel::after{
+  content:'';position:absolute;left:1px;right:1px;top:1px;height:46%;border-radius:inherit;pointer-events:none;z-index:-1;
+  background:linear-gradient(180deg,var(--shine),transparent)}
+.panel::after{border-radius:0}
+/* floating bars stay readable over text, as on iOS */
+.top{background:linear-gradient(160deg,var(--bar1),var(--bar2))!important;-webkit-backdrop-filter:blur(var(--barblur)) saturate(190%);backdrop-filter:blur(var(--barblur)) saturate(190%)}
+@media(max-width:700px){
+  .top{background:none!important;-webkit-backdrop-filter:none;backdrop-filter:none}
+  .tabbar{background:linear-gradient(160deg,var(--bar1),var(--bar2));-webkit-backdrop-filter:blur(var(--barblur)) saturate(200%);backdrop-filter:blur(var(--barblur)) saturate(200%)}
+}
+/* inner tiles in Clear and Tinted are see-through too */
+:root:not([data-glass=solid]) .tile,:root:not([data-glass=solid]) .panel .card,:root:not([data-glass=solid]) .ctr .card,:root:not([data-glass=solid]) .note{background:linear-gradient(160deg,var(--tint),var(--tint2))}
+/* the glass picker */
+.prefs{grid-area:mode;display:flex;gap:8px;align-items:center}
+.glass-pick{position:relative;display:inline-flex;align-items:center;border-radius:999px}
+.glass-pick select{appearance:none;-webkit-appearance:none;min-height:42px;padding:0 34px 0 16px;border-radius:999px;font-size:14px;font-weight:600;color:var(--ink);cursor:pointer;
+  background:linear-gradient(160deg,var(--tint),var(--tint2));box-shadow:var(--gshadow),var(--bevel);border:0}
+.glass-pick::after{content:'';position:absolute;right:15px;top:50%;width:7px;height:7px;margin-top:-5px;border-right:2px solid var(--mute);border-bottom:2px solid var(--mute);transform:rotate(45deg);pointer-events:none}
+@media(max-width:420px){.glass-pick select{padding:0 28px 0 12px}.glass-pick::after{right:12px}.mode button{padding:0 12px}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+@media(max-width:600px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.tile{padding:12px 14px}.tile b{font-size:22px}}
+@media(max-width:700px){
+  .top{box-shadow:none!important}
+  .top .wrap{grid-template-areas:'brand' 'mode';grid-template-columns:minmax(0,1fr);gap:10px}
+  .prefs{justify-content:flex-start}
 }
