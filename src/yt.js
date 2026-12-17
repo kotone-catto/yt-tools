@@ -546,7 +546,8 @@ export async function findOutliers(opts, key, fetchFn = fetch) {
   if (format === 'long') results = results.filter((r) => r.duration > 180);
   if (format === 'short') results = results.filter((r) => r.duration > 0 && r.duration <= 180);
   const minScore = Number(opts.min) || 0;
-  results = results.filter((r) => r.score == null || r.score >= minScore);
+  // With a minimum picked, videos whose channel average is unknown can't be shown as meeting it.
+  results = results.filter((r) => (minScore ? r.score != null && r.score >= minScore : true));
   results.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
 
   return { ok: true, mode, query, seed, region, period: days, results, checkedAt: new Date().toISOString() };
