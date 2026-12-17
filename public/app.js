@@ -313,9 +313,9 @@ document.addEventListener('click', (e) => {
 });
 
 // ---------- overall score for a published video ----------
-function videoScoreShell() { return `<div class="card analytics" id="vscore"><div class="an-head"><h2>Video score</h2><span class="muted">Working it out…</span></div></div>`; }
-async function fillVideoScore(d) {
-  const box = $('vscore'); if (!box) return;
+function videoScoreShell(id = 'vscore') { return `<div class="card analytics" id="${id}"><div class="an-head"><h2>Video score</h2><span class="muted">Working it out…</span></div></div>`; }
+async function fillVideoScore(d, box = $('vscore')) {
+  if (!box) return;
   const v = d.video, s = d.stats, p = d.performance;
   // Guess the main keyword: the first tag, else the longest shared phrase isn't knowable, so leave it out.
   const kwd = (v.tags[0] || '').toLowerCase();
@@ -686,6 +686,7 @@ examples($('video-form'), [['Rick Astley', 'https://youtu.be/dQw4w9WgXcQ']], (v)
 
 // ---------- outliers ----------
 let oMode = 'trending';
+let oResults = new Map();
 function setMode(m) {
   oMode = m;
   document.querySelectorAll('#o-modes button').forEach((b) => b.classList.toggle('on', b.dataset.mode === m));
@@ -713,25 +714,173 @@ $('o-form').addEventListener('submit', async (ev) => {
     const d = await api('/api/outliers', params);
     if (oMode === 'video' && !$('o-q').value) $('o-q').value = d.query;
     const head = d.mode === 'trending' ? `Trending in ${esc(d.region)}` : `Results for “${esc(d.query)}”${d.seed ? ` (from “${esc(d.seed.title)}”)` : ''}`;
-    const cards = d.results.map((r) => `
+    oResults = new Map(d.results.map((r) => [r.id, r]));
+    const card = (r) => `
       <div class="oc">
         <a class="pic" href="https://www.youtube.com/watch?v=${esc(r.id)}" target="_blank" rel="noopener">
           ${img(r.thumb)}
           ${r.score != null ? `<span class="score ${r.score < 2 ? 'low' : ''}">${r.score}×</span>` : ''}
+          ${r.duration ? `<span class="dur">${clock(r.duration)}</span>` : ''}
         </a>
         <a class="t" href="https://www.youtube.com/watch?v=${esc(r.id)}" target="_blank" rel="noopener">${esc(r.title)}</a>
         <div class="muted">${esc(r.channel.name)} · ${r.channel.subscribers != null ? compact(r.channel.subscribers) + ' subs' : 'subs hidden'}</div>
         <div class="muted">${compact(r.views)} views · ${r.likes != null ? compact(r.likes) + ' likes' : 'likes hidden'} · ${ago(r.published)}</div>
-        <div class="muted">${vphFmt(r.vph)} views an hour</div>
-        <div class="muted">Channel average ${compact(r.channel.avgViews)} views a video</div>
-      </div>`).join('');
-    const words = titleWords(d.results.filter((r) => (r.score || 0) >= 2), d.query);
+        <div class="muted">${vphFmt(r.vph)} views an hour · channel average ${compact(r.channel.avgViews)} a video</div>
+        <button type="button" class="copy oa-btn" data-analyze="${esc(r.id)}">${AN_ICON}Analyze this outlier</button>
+      </div>`;
+    // Long videos and Shorts are kept apart: they're judged differently, so mixing them misleads.
+    const groups = [['long', 'Long videos', d.results.filter((r) => !r.isShort)], ['short', 'Shorts', d.results.filter((r) => r.isShort)]].filter((g) => g[2].length);
+    const section = ([key, name, list]) => {
+      const words = titleWords(list.filter((r) => (r.score || 0) >= 2), d.query);
+      return `<div class="o-group" data-group="${key}">
+        ${words.length ? `<div class="card"><h3>Words that keep showing up in these ${name.toLowerCase()}’ titles</h3><div class="chips">${words.map(([w, n]) => `<button type="button" class="chip" data-word="${esc(w)}">${esc(w)}<small>${n}</small></button>`).join('')}</div><p class="muted">Click a word to search outliers for it.</p></div>` : ''}
+        <p class="muted">${list.length} ${list.length === 1 ? name.toLowerCase().replace(/s$/, '') : name.toLowerCase()}, biggest hits first. The number on each thumbnail is how many times more views it got than that channel’s average video.</p>
+        <div class="ogrid">${list.map(card).join('')}</div></div>`;
+    };
+    const first = groups[0]?.[0];
     $('o-out').innerHTML = `<h2 style="margin-top:28px">${head}</h2>
-      ${words.length ? `<div class="card"><h3>Words that keep showing up in these outlier titles</h3><div class="chips" id="o-words">${words.map(([w, n]) => `<button type="button" class="chip" data-word="${esc(w)}">${esc(w)}<small>${n}</small></button>`).join('')}</div><p class="muted">Click a word to search outliers for it.</p></div>` : ''}
-      <p class="muted">${d.results.length} videos, biggest hits first. The number on each thumbnail is how many times more views it got than that channel’s average video.</p>
-      ${cards ? `<div class="ogrid">${cards}</div>` : '<p class="note">Nothing matched. Try a longer period, a lower minimum score, or broader words.</p>'}`;
+      ${groups.length > 1 ? `<div class="seg kit-tabs" role="group" aria-label="Long videos or Shorts" id="o-split">${groups.map(([key, name, list]) => `<button type="button" data-split="${key}" class="${key === first ? 'on' : ''}">${name} <small>${list.length}</small></button>`).join('')}</div>` : ''}
+      ${groups.length ? groups.map((g) => section(g).replace('class="o-group"', `class="o-group"${g[0] === first ? '' : ' hidden'}`)).join('') : '<p class="note">Nothing matched. Try a longer period, a lower minimum score, or broader words.</p>'}`;
   });
 });
+
+// ---------- analyze one outlier: why did it beat its channel's usual? ----------
+const AN_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>';
+const oaSheet = (() => {
+  const el = document.createElement('div');
+  el.className = 'picker oa'; el.hidden = true;
+  el.innerHTML = '<div class="pk-back" data-oa-close></div><div class="pk-sheet card oa-sheet" role="dialog" aria-modal="true" aria-labelledby="oa-title"><div class="an-head"><h2 id="oa-title">Why this video took off</h2><button type="button" class="pk-x" data-oa-close aria-label="Close">✕</button></div><div class="oa-body" aria-live="polite"></div></div>';
+  document.body.append(el);
+  return el;
+})();
+let oaReturn = null;
+function closeOa() { oaSheet.hidden = true; document.documentElement.classList.remove('pk-open'); oaReturn?.focus(); }
+oaSheet.addEventListener('click', (e) => {
+  if (e.target.closest('[data-oa-close]')) return closeOa();
+  const b = e.target.closest('[data-oa-act]'); if (!b) return;
+  const link = b.dataset.link;
+  if (b.dataset.oaAct === 'full') { closeOa(); $('video-url').value = link; go('video'); $('video-form').requestSubmit(); }
+  if (b.dataset.oaAct === 'like') { closeOa(); setMode('video'); $('o-video').value = link; $('o-q').value = ''; $('o-form').requestSubmit(); scrollTo({ top: 0, behavior: 'smooth' }); }
+  if (b.dataset.oaAct === 'tags') copyText(b.dataset.tags, b);
+});
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !oaSheet.hidden) closeOa(); });
+
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const share = (x) => Math.round(x * 100) + '%';
+const titleTraits = (t) => ({
+  number: /\d/.test(t),
+  question: /\?/.test(t),
+  caps: t.split(/\s+/).some((w) => w.length > 2 && w === w.toUpperCase() && /[A-Z]/.test(w)),
+  brackets: /[([【]/.test(t),
+  emoji: /\p{Extended_Pictographic}/u.test(t),
+});
+const TRAIT_NAME = { number: 'a number', question: 'a question', caps: 'a word in CAPITALS', brackets: 'brackets, like (this) or [this]', emoji: 'an emoji' };
+
+async function analyzeOutlier(id, btn) {
+  const r = oResults.get(id); if (!r) return;
+  oaReturn = btn;
+  const body = oaSheet.querySelector('.oa-body');
+  const link = 'https://www.youtube.com/watch?v=' + id;
+  body.innerHTML = `<div class="oa-top">${img(r.thumb)}<div><b>${esc(r.title)}</b><small class="muted">${esc(r.channel.name)} · ${compact(r.views)} views · ${ago(r.published)}</small></div></div><p class="muted"><span class="spin"></span> Comparing it with the channel’s other recent uploads…</p>`;
+  oaSheet.hidden = false; document.documentElement.classList.add('pk-open'); oaSheet.querySelector('.pk-x').focus();
+  let d;
+  try { d = await api('/api/video', { url: link }); } catch (err) { body.insertAdjacentHTML('beforeend', `<p class="err">${esc(err.message)}</p>`); body.querySelector('.spin')?.parentElement.remove(); return; }
+  if (oaSheet.hidden) return;
+  const v = d.video, s = d.stats, p = d.performance;
+  const kind = v.isShort ? 'Shorts' : 'long videos';
+  const peers = (d.peers || []).filter((x) => x.isShort === v.isShort && x.ageDays >= 3);
+  const med = (f) => median(peers.map(f).filter((x) => x != null));
+  // --- how big a hit
+  const likeRate = s.likes != null && s.views ? s.likes / s.views : null;
+  const usualLike = med((x) => (x.views && x.likes != null ? x.likes / x.views : null));
+  const tiles = [
+    p.multiple != null ? [`${p.multiple}×`, `the views of their usual recent ${kind.replace(/s$/, '')} (${compact(p.channelMedian)})`] : null,
+    r.score != null ? [`${r.score}×`, 'their all-time average views a video'] : null,
+    p.rank ? [`#${p.rank} of ${p.of}`, `among their recent ${kind}`] : null,
+    p.vphMultiple != null ? [`${p.vphMultiple}×`, 'their usual views an hour, at the same age'] : [vphFmt(s.vph), 'views an hour since it went up'],
+    likeRate != null ? [share(likeRate), usualLike ? `likes per view (they usually get ${share(usualLike)})` : 'likes per view'] : null,
+  ].filter(Boolean);
+  // --- what it did differently (compared with the same channel's other uploads of the same kind)
+  const rows = [];
+  const diff = (mine, usual, lo = 0.75, hi = 1.33) => (mine == null || !usual ? '' : mine / usual >= hi ? 'more' : mine / usual <= lo ? 'less' : '');
+  const tl = [...v.title].length, tlU = med((x) => (x.title ? [...x.title].length : null));
+  rows.push({ name: 'Title length', mine: `${tl} characters`, usual: tlU ? `${Math.round(tlU)} characters` : '—', flag: diff(tl, tlU), say: (f) => `Its title is ${f === 'more' ? 'longer' : 'shorter'} than they usually write (${tl} vs about ${Math.round(tlU)} characters).` });
+  const mineT = titleTraits(v.title);
+  for (const k of Object.keys(TRAIT_NAME)) {
+    const sh = peers.length ? peers.filter((x) => x.title && titleTraits(x.title)[k]).length / peers.length : null;
+    if (sh == null) continue;
+    const unusual = mineT[k] ? sh < 0.35 : sh > 0.65;
+    if (!mineT[k] && !unusual && sh < 0.2) continue; // nothing to say
+    rows.push({ name: `Title has ${TRAIT_NAME[k].replace(/, like.*/, '')}`, mine: mineT[k] ? 'Yes' : 'No', usual: `${share(sh)} of their titles`, flag: unusual ? (mineT[k] ? 'yes' : 'no') : '', say: () => mineT[k] ? `The title uses ${TRAIT_NAME[k]}, which they rarely do (${share(sh)} of their titles).` : `Unlike most of their titles (${share(sh)}), this one doesn’t use ${TRAIT_NAME[k]}.` });
+  }
+  if (!v.isShort && v.duration) {
+    const dU = med((x) => x.duration);
+    rows.push({ name: 'Video length', mine: clock(v.duration), usual: dU ? clock(Math.round(dU)) : '—', flag: diff(v.duration, dU), say: (f) => `It’s ${f === 'more' ? 'longer' : 'shorter'} than their usual video (${clock(v.duration)} vs about ${clock(Math.round(dU))}).` });
+  }
+  const tagU = med((x) => x.tags);
+  rows.push({ name: 'Tags', mine: String(v.tags.length), usual: tagU != null ? String(Math.round(tagU)) : '—', flag: tagU != null && Math.abs(v.tags.length - tagU) >= 5 ? (v.tags.length > tagU ? 'more' : 'less') : '', say: (f) => `It has ${f === 'more' ? 'more' : 'fewer'} tags than usual (${v.tags.length} vs about ${Math.round(tagU)}). Tags matter little, so this is rarely the reason.` });
+  const pub = new Date(v.published), counts = new Array(7).fill(0);
+  peers.forEach((x) => x.published && counts[new Date(x.published).getDay()]++);
+  const topDay = counts.indexOf(Math.max(...counts));
+  const dayShare = peers.length ? counts[pub.getDay()] / peers.length : null;
+  rows.push({ name: 'Upload day (your time)', mine: `${DAYS[pub.getDay()]}, ${pub.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`, usual: peers.length ? `Most often ${DAYS[topDay]}` : '—', flag: dayShare != null && dayShare < 0.15 && peers.length >= 6 ? 'yes' : '', say: () => `It went up on a ${DAYS[pub.getDay()]}, a day they rarely post on. Worth testing, but timing is usually a small factor.` });
+  // --- render (thumbnail rows are filled in once the images are measured)
+  const flagTxt = { more: 'Higher', less: 'Lower', yes: 'Different', no: 'Different' };
+  const words = titleWords([...oResults.values()].filter((x) => x.id !== id && (x.score || 0) >= 2 && x.isShort === v.isShort), '').map(([w]) => w);
+  const shared = [...new Set(v.title.toLowerCase().match(/[\p{L}\p{N}$']+/gu) || [])].filter((w) => words.includes(w));
+  // The comparison part is redrawn once the thumbnails are measured; the rest stays put.
+  const diffHtml = (thumbRows = null) => {
+    const all = thumbRows ? rows.concat(thumbRows) : rows;
+    const flagged = all.filter((x) => x.flag);
+    const sharedTxt = shared.length ? `Its title shares words with other outliers in your search: ${shared.map((w) => `<b>${esc(w)}</b>`).join(', ')}. That topic is working right now.` : '';
+    return `${flagged.length ? `<ul class="oa-take">${flagged.map((x) => `<li>${esc(x.say(x.flag))}</li>`).join('')}${sharedTxt ? `<li>${sharedTxt}</li>` : ''}</ul>`
+        : `<p class="note">On paper it looks like their other ${kind}, so the topic itself (or YouTube picking it up) is the most likely reason it took off.${sharedTxt ? ' ' + sharedTxt : ''}</p>`}
+      <div class="scroll"><table class="oa-table"><thead><tr><th>What</th><th>This video</th><th>Their usual</th><th><span class="sr-only">Difference</span></th></tr></thead><tbody>
+        ${all.map((x) => `<tr class="${x.flag ? 'hit' : ''}"><td>${esc(x.name)}</td><td>${esc(x.mine)}</td><td>${esc(x.usual)}</td><td>${x.flag ? `<span class="oa-flag">${flagTxt[x.flag]}</span>` : '<span class="muted">Similar</span>'}</td></tr>`).join('')}
+        ${thumbRows ? '' : '<tr><td>Thumbnail</td><td colspan="3" class="muted"><span class="spin"></span> Measuring…</td></tr>'}
+      </tbody></table></div>`;
+  };
+  body.innerHTML = `
+    <div class="oa-top">${img(v.thumb)}<div><b>${esc(v.title)}</b><small class="muted">${esc(d.channel.name)} · ${compact(s.views)} views · ${ago(v.published)}${v.duration ? ' · ' + clock(v.duration) : ''}${v.isShort ? ' · Short' : ''}</small></div></div>
+    ${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}
+    <h3>How big a hit it is</h3>
+    <div class="tiles">${tiles.map(([b, t]) => `<div class="tile"><b>${esc(b)}</b><span>${esc(t)}</span></div>`).join('')}</div>
+    <h3>What it did differently</h3>
+    <p class="muted">Compared with the channel’s own ${peers.length} other recent ${kind}${peers.length < 5 ? ' (only a few, so treat this lightly)' : ''}.</p>
+    <div class="oa-diff">${diffHtml()}</div>
+    ${videoScoreShell('oa-score')}
+    ${v.tags.length ? `<div class="copyrow"><h3>Its tags (${v.tags.length})</h3><button type="button" class="copy" data-oa-act="tags" data-tags="${esc(v.tags.join(', '))}">Copy tags</button></div><div class="chips">${v.tags.slice(0, 30).map((t) => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : '<p class="muted">This video has no tags.</p>'}
+    <div class="acts oa-acts">
+      <button type="button" data-oa-act="full" data-link="${esc(link)}">Full breakdown</button>
+      <button type="button" class="ghost" data-oa-act="like" data-link="${esc(link)}">Find outliers like this</button>
+      <a class="copy" href="${esc(link)}" target="_blank" rel="noopener">Watch on YouTube</a>
+    </div>
+    <p class="muted">An estimate from public numbers. It shows what was different about this video, not proof of why it worked.</p>`;
+  fillVideoScore(d, $('oa-score')).catch(() => {});
+  // thumbnail: brightness, contrast, colour and detail versus their other thumbnails (each 0–100)
+  let thumbRows = [];
+  try {
+    const src = (u) => '/api/img?u=' + encodeURIComponent(u);
+    if (!v.thumb) throw new Error();
+    const [mine, ...theirs] = await Promise.all([imgStats(src(v.thumb)), ...peers.filter((x) => x.thumb).slice(0, 15).map((x) => imgStats(src(x.thumb)).catch(() => null))]);
+    const ok = theirs.filter(Boolean);
+    if (ok.length) {
+      const m = (k) => median(ok.map((x) => x[k]));
+      thumbRows = [
+        ['Thumbnail brightness', 'bright', 'brighter', 'darker'],
+        ['Thumbnail contrast', 'contrast', 'punchier (more contrast)', 'flatter (less contrast)'],
+        ['Thumbnail colour', 'colorful', 'more colourful', 'less colourful'],
+        ['Thumbnail detail', 'clutter', 'busier', 'simpler'],
+      ].map(([name, k, up, down]) => {
+        const a = mine[k], u = m(k), f = diff(a, u, 0.8, 1.25);
+        const sc = (x) => String(Math.round(k === 'colorful' ? Math.min(100, x / 1.5) : Math.min(100, x * (k === 'contrast' ? 300 : k === 'clutter' ? 400 : 100))));
+        return { name, mine: sc(a), usual: sc(u), flag: f, say: (fl) => `Its thumbnail is ${fl === 'more' ? up : down} than their usual ones.` };
+      });
+    }
+  } catch {}
+  const box = body.querySelector('.oa-diff');
+  if (box && !oaSheet.hidden) box.innerHTML = diffHtml(thumbRows);
+}
 
 const STOP = new Set('a an the and or of to in on for with my your i you we it is are was this that how why what when who at by from vs be can do does not no so if just me our his her its they them their has have had will get got all one new more most best top video videos shorts part ep official full'.split(' '));
 function titleWords(list, query) {
@@ -744,6 +893,14 @@ function titleWords(list, query) {
   return [...count].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 16);
 }
 $('o-out').addEventListener('click', (e) => {
+  const sp = e.target.closest('[data-split]');
+  if (sp) {
+    document.querySelectorAll('#o-split [data-split]').forEach((x) => x.classList.toggle('on', x === sp));
+    document.querySelectorAll('#o-out .o-group').forEach((g) => { g.hidden = g.dataset.group !== sp.dataset.split; });
+    return;
+  }
+  const an = e.target.closest('[data-analyze]');
+  if (an) return analyzeOutlier(an.dataset.analyze, an);
   const b = e.target.closest('[data-word]');
   if (!b) return;
   setMode('topic'); $('o-q').value = b.dataset.word; $('o-form').requestSubmit();

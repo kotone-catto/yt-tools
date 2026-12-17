@@ -614,3 +614,23 @@ html.pk-open{overflow:hidden}
 a.copy.dl{display:inline-flex;align-items:center;gap:8px;border-radius:999px;text-decoration:none;max-width:100%}
 a.copy.dl small{color:var(--mute);font-weight:500;font-size:12.5px}
 .dl-note{font-size:12.5px}
+/* outliers: long/short split and the analyze sheet */
+#o-split{margin:14px 0 4px}#o-split small{opacity:.7;font-weight:500;margin-left:4px}
+.oc .dur{position:absolute;right:8px;bottom:8px;background:rgba(0,0,0,.72);color:#fff;font-size:12px;font-weight:600;padding:2px 6px;border-radius:6px}
+.oa-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;margin-top:4px;width:100%;border-radius:999px}
+.oa-sheet{width:min(780px,100%);max-height:min(88vh,900px)}
+.oa-body{display:grid;gap:12px;min-width:0}.oa-body h3{margin:10px 0 0}.oa-body .tiles{margin:0}
+.oa-top{display:grid;grid-template-columns:minmax(0,180px) minmax(0,1fr);gap:14px;align-items:center}
+.oa-top img,.oa-top .noimg{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:14px;background:var(--card)}
+.oa-top b{display:block;font-size:16px;line-height:1.3;overflow-wrap:anywhere}.oa-top small{display:block;margin-top:4px}
+.oa-take{margin:0;padding-left:20px;display:grid;gap:6px}.oa-take li{overflow-wrap:anywhere}
+.oa-table{width:100%;border-collapse:collapse;font-size:14px}.oa-table th{text-align:left;font-size:12.5px;color:var(--mute);font-weight:600;padding:6px 10px}
+.oa-table td{padding:8px 10px;border-top:1px solid light-dark(rgba(0,0,0,.06),rgba(255,255,255,.07));vertical-align:top}
+.oa-table tr.hit td:first-child{font-weight:600}
+.oa-acts{display:flex;flex-wrap:wrap;gap:8px}.oa-acts a.copy{display:inline-flex;align-items:center;border-radius:999px;text-decoration:none}
+.oa-body #oa-score{margin:0}
+@media(max-width:600px){.oa-top{grid-template-columns:110px minmax(0,1fr)}.oa-table{font-size:13px}.oa-table td,.oa-table th{padding:7px 6px}}
+.oa-flag{display:inline-block;white-space:nowrap;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;background:var(--accent-soft);color:var(--accent)}
+.oa-table td:last-child{width:1%;white-space:nowrap}
+@media(max-width:600px){.oa-flag{font-size:11px;padding:2px 7px}}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}

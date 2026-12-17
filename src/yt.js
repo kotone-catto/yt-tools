@@ -402,7 +402,7 @@ export async function analyzeVideo(raw, key, fetchFn = fetch) {
     },
     ads: ads && { ...ads, licensed: !!v.contentDetails.licensedContent },
     // The channel's recent uploads, so the page can show where this video ranks among them.
-    peers: channel.videos.filter((x) => x.id !== v.id).map((x) => ({ id: x.id, views: x.views, vph: x.vph, likes: x.likes, comments: x.comments, isShort: x.isShort, ageDays: x.ageDays, thumb: x.thumb })),
+    peers: channel.videos.filter((x) => x.id !== v.id).map((x) => ({ id: x.id, title: x.title, published: x.published, duration: x.duration, tags: x.seo?.tags ?? null, views: x.views, vph: x.vph, likes: x.likes, comments: x.comments, isShort: x.isShort, ageDays: x.ageDays, thumb: x.thumb })),
     channel: { ...channel.channel, stats: channel.stats, verdict: channel.verdict, detail: channel.monetization.detail, confidence: channel.monetization.confidence },
   };
 }
@@ -508,6 +508,7 @@ export async function findOutliers(opts, key, fetchFn = fetch) {
       published: v.snippet.publishedAt,
       ageDays: Math.round(ageDays * 10) / 10,
       duration: dur,
+      isShort: dur > 0 && dur <= 180, // Shorts can be up to 3 minutes
       views,
       likes: num(v.statistics.likeCount),
       viewsPerDay: Math.round(views / ageDays),
