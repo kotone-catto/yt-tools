@@ -3,7 +3,7 @@ import { analyzeChannel, analyzeVideo, findOutliers, channelCounts, videoCounts 
 import { suggestKeywords, keywordCompetition, keywordPopularity } from './keywords.js';
 
 // Bump when results change shape, so cached answers from an older version aren't reused.
-const CACHE_VERSION = 'v9';
+const CACHE_VERSION = 'v10';
 const CACHE_SECONDS = 60 * 60;
 const VIDEO_CACHE_SECONDS = 10 * 60; // videos change fast: reuse for 10 minutes only // reuse a result for 1 hour, so numbers stay fresh but YouTube is asked less
 

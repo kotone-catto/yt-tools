@@ -800,9 +800,9 @@ function titlesCompare() {
 for (const id of ['tc-kw', 'tc-1', 'tc-2', 'tc-3', 'tc-4']) $(id).addEventListener('input', titlesCompare);
 
 // ---------- upload kit ----------
-document.querySelector('.kit-tabs').addEventListener('click', (e) => {
+$('kit-tabs').addEventListener('click', (e) => {
   const b = e.target.closest('[data-kit]'); if (!b) return;
-  document.querySelectorAll('.kit-tabs [data-kit]').forEach((x) => x.classList.toggle('on', x === b));
+  document.querySelectorAll('#kit-tabs [data-kit]').forEach((x) => x.classList.toggle('on', x === b));
   for (const k of ['seo', 'chapters', 'ypp']) $('kit-' + k).hidden = k !== b.dataset.kit;
 });
 const check = (ok, text, tip) => ({ ok, text, tip });

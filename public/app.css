@@ -532,3 +532,31 @@ ul.checks b{font-weight:600;font-size:14.5px;display:block}ul.checks small{color
 .vscore{display:grid;grid-template-columns:auto minmax(0,1fr);gap:22px;align-items:center;margin-bottom:10px}.vscore .score-ring{margin:0}
 @media(max-width:600px){.vscore{grid-template-columns:1fr}.vscore .score-ring{margin:0 auto}}
 .score-ring.sm span{font-size:11px}
+
+/* ===== layout safety: long names, handles, tags and keywords never push past their boxes ===== */
+.who>div{min-width:0}.who a,.who small,.vrow h2,.vhead h2,.kwc h3,.serp,.chip,.quote,.note,.copybox,.err,.comp span,ul.ev em,ul.ev span,.kw-pick span,.oc .t,.oc .muted,.tier p,.ctr .who a{overflow-wrap:anywhere}
+.chip{max-width:100%;white-space:normal;text-align:left}
+ul.ev em{text-align:right;max-width:100%}
+@media(max-width:600px){
+  .strip-row{grid-template-columns:minmax(0,1fr)}.strip-row em{text-align:left;white-space:normal}.strip{order:0}
+  ul.ev li{flex-direction:column;gap:2px}ul.ev em{text-align:left}
+}
+@media(max-width:420px){.kw-row{grid-template-columns:minmax(0,1fr)}.kw-row .chip{justify-self:start}}
+
+/* ===== phone polish from the visual review ===== */
+/* the picked-keywords bar: readable over content on computers, stays in place on phones */
+.kw-bar{background:linear-gradient(160deg,var(--bar1),var(--bar2))!important;-webkit-backdrop-filter:blur(18px) saturate(180%)!important;backdrop-filter:blur(18px) saturate(180%)!important}
+@media(max-width:700px){.kw-bar{position:static}}
+/* three-way switches: equal-width buttons on small screens instead of cut-off labels */
+@media(max-width:560px){
+  .kit-tabs,#o-modes{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));overflow:visible!important}
+  .kit-tabs button,#o-modes button{white-space:normal;line-height:1.2;padding:6px 6px!important;font-size:13px;min-height:40px}
+  .an-tabs,.seg.mini{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));overflow:visible!important}
+  .an-tabs button,.seg.mini button{white-space:normal;line-height:1.2;padding:6px 4px!important;font-size:12.5px;min-height:36px}
+}
+/* thumbnail lab: Views / Age / Length boxes wide enough for their values */
+.row3{grid-template-columns:repeat(auto-fit,minmax(min(100%,96px),1fr))}
+/* copy rows wrap instead of squeezing the button */
+.copyrow{flex-wrap:wrap}.copyrow .copy{flex:none}
+/* comparison table: readable column headers on phones */
+.cmp thead th{min-width:150px}.cmp thead th a{overflow-wrap:normal;word-break:normal}

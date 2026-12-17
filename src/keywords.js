@@ -92,9 +92,9 @@ export async function keywordCompetition(raw, opts = {}, key, fetchFn = fetch) {
   points += small >= 5 ? -2 : small >= 2 ? -1 : small === 0 ? 1 : 0; // no small channel on page one is a bad sign
   const level = points >= 4 ? 'high' : points >= 2 ? 'medium' : 'low';
   const note = {
-    high: 'Crowded: big channels dominate the top results. Aim for a more specific angle.',
-    medium: 'Some competition: a strong title and thumbnail can still get you in.',
-    low: 'Good opening: small channels rank here, so new videos have a real chance.',
+    high: 'Big channels dominate the top results. Aim for a more specific angle.',
+    medium: 'A strong title and thumbnail can still get you in.',
+    low: 'Small channels rank here, so new videos have a real chance.',
   }[level];
   return {
     ok: true, query: q, region, level, note,
