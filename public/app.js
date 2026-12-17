@@ -123,7 +123,7 @@ function channelHtml(d) {
       ${img(v.thumb)}
       <div><div class="t">${esc(v.title)}</div>
       <div class="muted">${compact(v.views)} views · ${ago(v.published)}${v.isShort ? '<span class="tag">Short</span>' : ''}${x != null ? ` · <b>${x.toFixed(1)}×</b> usual` : ''}</div>
-      <div class="muted">${vphFmt(v.vph)} views an hour since it went up</div>
+      <div class="muted">${vphFmt(v.vph)} views an hour since it went up · ${v.likes != null ? compact(v.likes) + ' likes' : 'likes hidden'}</div>
       <div class="meter"><i class="${x >= 2 ? 'hot' : ''}" style="width:${(v.views / max) * 100}%"></i></div></div></a>`;
   }).join('');
   const earn = e.applies
@@ -271,7 +271,9 @@ $('video-form').addEventListener('submit', (ev) => {
       <div class="tile"><b>${vphFmt(s.vph)}</b><span>Views an hour since it went up${p.vphMultiple != null ? ` · <b>${p.vphMultiple}×</b> their usual ${vphFmt(p.channelVph)}` : ''}</span><span style="display:block;margin-top:4px">${p.vphMultiple != null ? `Compared with ${esc(p.vphBasis)}.` : 'Not compared: views slow down as videos get older, and they don’t have enough recent videos of the same age.'}</span></div>
       <div class="tile"><b>${s.liveVph != null ? vphFmt(s.liveVph) : '—'}</b><span>${s.liveVph != null ? `Views an hour right now (last ${s.liveMinutes} min)` : 'Views an hour right now: check this video again in 10 minutes or more to see it'}</span></div>
       <div class="tile"><b>${compact(s.viewsPerDay)}</b><span>Views a day, on average</span></div>
-      <div class="tile"><b>${compact(s.likes)}</b><span>Likes · ${pct(s.likeRate)} of viewers</span></div>
+      ${s.likesHidden
+        ? `<div class="tile"><b>~${compact(s.likesEstimate?.likes)}</b><span>Likes, estimated: the creator hides them. Based on ${esc(s.likesEstimate?.basis || 'a typical like rate')}.</span></div>`
+        : `<div class="tile"><b>${compact(s.likes)}</b><span>Likes (${full(s.likes)}) · ${pct(s.likeRate)} of viewers</span></div>`}
       <div class="tile"><b>${compact(s.comments)}</b><span>Comments · ${pct(s.commentRate)}</span></div>
       <div class="tile"><b>${e.applies ? money(e.mid) : '$0'}</b><span>${e.applies ? `Likely earned so far (${money(e.low)} to ${money(e.high)})` : 'From ads, because the channel isn’t monetized'}</span></div>
     </div>
@@ -354,7 +356,8 @@ $('o-form').addEventListener('submit', (ev) => {
         </a>
         <a class="t" href="https://www.youtube.com/watch?v=${esc(r.id)}" target="_blank" rel="noopener">${esc(r.title)}</a>
         <div class="muted">${esc(r.channel.name)} · ${r.channel.subscribers != null ? compact(r.channel.subscribers) + ' subs' : 'subs hidden'}</div>
-        <div class="muted">${compact(r.views)} views · ${vphFmt(r.vph)} views an hour · ${ago(r.published)}</div>
+        <div class="muted">${compact(r.views)} views · ${r.likes != null ? compact(r.likes) + ' likes' : 'likes hidden'} · ${ago(r.published)}</div>
+        <div class="muted">${vphFmt(r.vph)} views an hour</div>
         <div class="muted">Channel average ${compact(r.channel.avgViews)} views a video</div>
       </div>`).join('');
     const words = titleWords(d.results.filter((r) => (r.score || 0) >= 2), d.query);
@@ -524,7 +527,7 @@ function setupCounter(card) {
   function drawGoal() {
     const g = goalOf(), el = card.querySelector('.goal-line');
     if (!el) return;
-    const main = st.d && (isLikes ? st.d.likes : st.d.subscribers);
+    const main = st.d && (isLikes ? st.d.likes ?? st.d.likesEstimate : st.d.subscribers);
     if (!g || main == null) { el.innerHTML = ''; return; }
     const pct = Math.min(100, (main / g) * 100);
     el.innerHTML = `<div class="muted">${main >= g ? 'Goal reached!' : `${full(g - main)} to go to ${full(g)} · ${pct.toFixed(1)}%`}</div><div class="gbar"><i style="width:${pct}%"></i></div>`;
@@ -540,7 +543,7 @@ function setupCounter(card) {
       const extra = isLikes
         ? `<div class="vcount watch-n"></div><div class="muted">${d.isLive ? 'watching now' : 'watching now (shows while live)'}</div><div class="vcount views-n"></div><div class="muted">views</div>`
         : `<div class="vcount views-n"></div><div class="muted">total views, exact</div>`;
-      out.innerHTML = `<div class="live">${head}<div class="count main-n"></div><div class="muted">${isLikes ? (d.likes == null ? 'likes are hidden on this video' : 'likes') : d.exact ? 'subscribers, exact' : 'subscribers, rounded by YouTube'}</div><div class="goal-line"></div>${extra}</div>`;
+      out.innerHTML = `<div class="live">${head}<div class="count main-n"></div><div class="muted">${isLikes ? (d.likes == null ? 'likes, estimated (the creator hides them)' : 'likes') : d.exact ? 'subscribers, exact' : 'subscribers, rounded by YouTube'}</div><div class="goal-line"></div>${extra}</div>`;
       card.querySelector('.ctr-link').innerHTML = `<div class="card" style="margin:0"><h3>Stream overlay link</h3><div class="ask"><input class="ov-url" type="text" readonly aria-label="Overlay link"><button type="button" class="ov-copy">Copy link</button></div>
         <p class="muted">OBS or Streamlabs: <b>Sources → + → Browser</b>, paste the link, width <b>900</b>, height <b>250</b>.</p>
         <div class="ov-prev"><iframe title="Overlay preview"></iframe></div></div>`;
@@ -551,7 +554,7 @@ function setupCounter(card) {
       ov.hidden = false;
       overlayUrl();
     }
-    const main = isLikes ? d.likes : d.subscribers;
+    const main = isLikes ? d.likes ?? d.likesEstimate : d.subscribers;
     tween(out.querySelector('.main-n'), st.last.main, main);
     tween(out.querySelector('.views-n'), st.last.views, d.views);
     if (isLikes) { const w = out.querySelector('.watch-n'); if (d.watching == null) w.textContent = '—'; else tween(w, st.last.watching, d.watching); }

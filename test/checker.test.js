@@ -214,3 +214,13 @@ test('like counts for a video', async () => {
   assert.equal(r.views, 20000);
   await assert.rejects(videoCounts('@test', 'k', fakeYouTube()), /not your channel/);
 });
+
+test('hidden likes are estimated from the channel like rate', async () => {
+  const { estimateLikes } = await import('../src/yt.js');
+  const e = estimateLikes(10000, [{ views: 1000, likes: 50 }, { views: 2000, likes: 100 }, { views: 1000, likes: 50 }]);
+  assert.equal(e.likes, 500);
+  assert.equal(e.rate, 5);
+  const t = estimateLikes(10000, []);
+  assert.equal(t.likes, 350);
+  assert.match(t.basis, /typical/);
+});

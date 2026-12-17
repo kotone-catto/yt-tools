@@ -84,8 +84,9 @@ async function tick() {
     const url = isVideo ? '/api/likes?url=' + encodeURIComponent(video) : '/api/counts?url=' + encodeURIComponent(channel);
     const d = await (await fetch(url)).json();
     if (!d.ok) throw new Error(d.error);
-    const values = { subs: d.subscribers, views: d.views, likes: d.likes, watching: d.watching };
+    const values = { subs: d.subscribers, views: d.views, likes: d.likes ?? d.likesEstimate, watching: d.watching };
     if (!built) build(d);
+    if (d.likes == null && d.likesEstimate != null && els.likes && !els.likes.dataset.est) { els.likes.dataset.est = '1'; els.likes.nextSibling.textContent = 'likes (est.)'; }
     for (const k of show) { tween(els[k], shown[k], values[k]); shown[k] = values[k]; }
     const main = values[show[0]];
     if (goalEl && main != null) {

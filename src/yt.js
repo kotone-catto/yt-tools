@@ -52,6 +52,21 @@ const median = (a) => {
   return m >= 100 ? Math.round(m) : Math.round(m * 10) / 10;
 };
 
+// Typical share of viewers who like a video on YouTube, used only when nothing better is known.
+const TYPICAL_LIKE_RATE = 0.035;
+
+// When a creator hides likes, estimate them from the channel's own like rate on its other videos.
+export function estimateLikes(views, peers) {
+  const known = peers.filter((p) => p.likes != null && p.views > 0);
+  const pv = known.reduce((t, p) => t + p.views, 0);
+  const rate = known.length >= 3 && pv ? known.reduce((t, p) => t + p.likes, 0) / pv : TYPICAL_LIKE_RATE;
+  return {
+    likes: Math.round(views * rate),
+    rate: Math.round(rate * 10000) / 100,
+    basis: known.length >= 3 ? `this channel’s usual like rate (${Math.round(rate * 1000) / 10}% of viewers, from ${known.length} of its videos)` : 'a typical YouTube like rate (about 3.5% of viewers), because this channel hides likes on its videos',
+  };
+}
+
 const bestThumb = (t = {}) => (t.maxres || t.standard || t.high || t.medium || t.default || {}).url || null;
 
 // ---- Resolving a pasted link to a channel ID --------------------------------
@@ -312,8 +327,11 @@ export async function analyzeVideo(raw, key, fetchFn = fetch) {
   const isShort = fromList ? fromList.isShort : dur > 0 && dur <= 180;
   const views = num(v.statistics.viewCount) ?? 0;
   const likes = num(v.statistics.likeCount);
+  // Filled in below once the channel's other videos are known.
+  let likesEstimate = null;
   const comments = num(v.statistics.commentCount);
   const ageDays = Math.max((Date.now() - Date.parse(v.snippet.publishedAt)) / DAY, 1 / 24);
+  if (likes == null) likesEstimate = estimateLikes(views, channel.videos.filter((x) => x.id !== v.id && x.isShort === isShort).length >= 3 ? channel.videos.filter((x) => x.id !== v.id && x.isShort === isShort) : channel.videos.filter((x) => x.id !== v.id));
   const base = isShort ? channel.summary.medianViewsShort : channel.summary.medianViewsLong;
   const vph = Math.round((views / (ageDays * 24)) * 10) / 10;
   // VPH falls as a video ages, so compare only with the channel's videos of a similar age.
@@ -350,6 +368,8 @@ export async function analyzeVideo(raw, key, fetchFn = fetch) {
     stats: {
       views,
       likes,
+      likesHidden: likes == null,
+      likesEstimate,
       comments,
       viewsPerDay: Math.round(views / ageDays),
       vph,
@@ -482,6 +502,7 @@ export async function findOutliers(opts, key, fetchFn = fetch) {
       ageDays: Math.round(ageDays * 10) / 10,
       duration: dur,
       views,
+      likes: num(v.statistics.likeCount),
       viewsPerDay: Math.round(views / ageDays),
       vph: Math.round((views / (ageDays * 24)) * 10) / 10,
       channel: { id: v.snippet.channelId, name: v.snippet.channelTitle, subscribers: subs, avgViews: avg ? Math.round(avg) : null, videos: cCount, avatar: bestThumb(c?.snippet?.thumbnails) },
@@ -534,6 +555,7 @@ export async function videoCounts(raw, key, fetchFn = fetch) {
     title: v.snippet.title,
     thumb: bestThumb(v.snippet.thumbnails),
     likes: num(v.statistics.likeCount), // null when the creator hides likes
+    likesEstimate: v.statistics.likeCount == null ? Math.round((num(v.statistics.viewCount) || 0) * TYPICAL_LIKE_RATE) : null,
     views: num(v.statistics.viewCount),
     comments: num(v.statistics.commentCount),
     isLive: v.snippet.liveBroadcastContent === 'live',
