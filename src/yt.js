@@ -1,6 +1,6 @@
 // Channel and video analysis using the official YouTube Data API v3,
 // plus public-page proof for monetization (see checker.js).
-import { parseInput, scrapeChannel, CheckError } from './checker.js';
+import { parseInput, scrapeChannel, scrapeVideoAds, CheckError } from './checker.js';
 
 const API = 'https://www.googleapis.com/youtube/v3/';
 const DAY = 86400000;
@@ -103,6 +103,7 @@ async function recentVideos(channelId, uploads, key, fetchFn) {
       duration: dur,
       isShort: shortSet ? shortSet.has(v.id) : dur > 0 && dur <= 180,
       isLive: !!v.liveStreamingDetails,
+      licensed: !!v.contentDetails.licensedContent,
       views,
       likes: num(v.statistics.likeCount),
       comments: num(v.statistics.commentCount),
@@ -177,49 +178,70 @@ function earnings(stats, summary, verdict) {
   };
 }
 
-// The decision, from strongest proof down.
-function monetization(stats, scraped, madeForKids) {
-  const evidence = [];
-  const notes = [];
-  let verdict = 'unknown';
-  let detail = 'We couldn’t find proof either way.';
-
+// The decision. Every public sign is weighed by how much it really proves:
+//   proof      – features YouTube only gives to Partner Program channels
+//   strong     – very rarely seen on channels that aren't monetized
+//   supporting – common on monetized channels but possible without it
+//   against    – rules that make monetization impossible
+function monetization(stats, scraped, madeForKids, videos, adChecks) {
+  const signs = [];
+  const add = (label, value, weight, points) => signs.push({ label, value, weight, points });
   const subs = stats.hidden ? null : stats.subscribers;
-  evidence.push({
-    label: 'Subscribers (channels need 500 to join, 1,000 to earn from ads)',
-    value: stats.hidden ? 'hidden by the channel' : subs.toLocaleString('en-US'),
-  });
+
+  // Rules that rule it out.
+  add('Subscribers (channels need 500 to join, 1,000 to earn from ads)', stats.hidden ? 'hidden' : subs.toLocaleString('en-US'),
+    subs != null && subs < 1000 ? 'against' : 'info', subs != null && subs < 500 ? -100 : subs != null && subs < 1000 ? -60 : 0);
+
+  // Channel page proof.
   if (scraped.error) {
-    evidence.push({ label: 'Channel page check', value: 'couldn’t load, try again later' });
+    add('Channel page check (Join button, Store, YouTube’s label)', 'couldn’t load, try again later', 'info', 0);
   } else {
-    evidence.push({ label: 'YouTube’s own “monetized” label', value: scraped.flag === 'true' ? 'yes' : scraped.flag === 'false' ? 'no' : 'not shown' });
-    evidence.push({ label: '“Join” button for paid memberships (monetized channels only)', value: scraped.joinButton ? 'yes' : 'no' });
-    evidence.push({ label: '“Store” tab for merch', value: scraped.store ? 'yes' : 'no' });
+    add('YouTube’s own “monetized” label', scraped.flag === 'true' ? 'yes' : scraped.flag === 'false' ? 'no' : 'not shown',
+      scraped.flag ? 'proof' : 'info', scraped.flag === 'true' ? 100 : scraped.flag === 'false' ? -100 : 0);
+    add('“Join” button for paid memberships (monetized channels only)', scraped.joinButton ? 'yes' : 'no', scraped.joinButton ? 'proof' : 'info', scraped.joinButton ? 100 : 0);
+    add('“Store” tab for merch (monetized channels only)', scraped.store ? 'yes' : 'no', scraped.store ? 'proof' : 'info', scraped.store ? 100 : 0);
   }
 
-  if (scraped.flag === 'true' || scraped.flag === 'false') {
-    verdict = scraped.flag === 'true' ? 'monetized' : 'not_monetized';
-    detail = 'YouTube itself labels this channel this way.';
-  } else if (scraped.joinButton) {
+  // Licensed content: videos managed by a YouTube content partner, which monetizes them.
+  const licensed = videos.filter((v) => v.licensed).length;
+  // In testing, proven-monetized channels had this on every recent video and sub-1,000 channels on none.
+  const share = videos.length ? licensed / videos.length : 0;
+  add('Recent videos managed by a YouTube content partner', `${licensed} of ${videos.length}`, licensed ? 'strong' : 'info', share >= 0.5 && licensed >= 3 ? 70 : licensed ? 45 : 0);
+
+  // Ads on recent videos.
+  const checked = adChecks.filter((a) => !a.error);
+  if (adChecks.length) {
+    const withAds = checked.filter((a) => a.ads).length;
+    const withMid = checked.filter((a) => a.midrolls > 0).length;
+    add('Recent videos with ads scheduled', checked.length ? `${withAds} of ${checked.length} checked` : 'couldn’t check, YouTube was busy',
+      withAds ? 'supporting' : 'info', checked.length ? (withAds / checked.length >= 0.66 ? 30 : withAds ? 15 : 0) : 0);
+    // YouTube usually doesn't put mid-roll positions in the page, so only count them when they're actually seen.
+    if (withMid) add('Recent videos with mid-roll ad breaks', `${withMid} of ${checked.length} checked`, 'strong', withMid >= 2 ? 50 : 35);
+  }
+
+  const proof = signs.some((x) => x.weight === 'proof' && x.points > 0);
+  const disproof = signs.some((x) => x.points <= -100);
+  const score = signs.reduce((t, x) => t + x.points, 0);
+  let verdict, detail;
+  if (scraped.flag === 'false') { verdict = 'not_monetized'; detail = 'YouTube itself labels this channel as not monetized.'; }
+  else if (proof) {
     verdict = 'monetized';
-    detail = 'This channel has a “Join” button for paid memberships, and YouTube only gives that to monetized channels.';
-    if (subs != null && subs < 1000) {
-      detail += ' With under 1,000 subscribers, it earns from memberships but not from ads yet.';
-    }
-  } else if (subs != null && subs < 500) {
-    verdict = 'not_monetized';
-    detail = 'This channel has under 500 subscribers, and YouTube requires at least 500 before a channel can earn money.';
-  } else if (subs != null && subs < 1000) {
-    verdict = 'not_monetized';
-    detail = 'This channel has under 1,000 subscribers, so it can’t earn from ads yet. It might earn a little from memberships or Super Thanks.';
-  } else {
-    notes.push('This channel is big enough to be monetized, but nothing public proves it. Lots of monetized channels don’t offer memberships, so the honest answer is “we can’t tell”.');
-  }
+    const what = [scraped.flag === 'true' && 'YouTube labels it as monetized', scraped.joinButton && 'it has a “Join” button for paid memberships', scraped.store && 'it has a merch “Store” tab'].filter(Boolean);
+    detail = `Proven: ${what.join(' and ')}, which YouTube only allows for monetized channels.`;
+    if (subs != null && subs < 1000) detail += ' With under 1,000 subscribers it earns from fans, not from ads yet.';
+  } else if (disproof) { verdict = 'not_monetized'; detail = 'Proven: it has under 500 subscribers, and YouTube requires at least 500 before a channel can earn money.'; }
+  else if (subs != null && subs < 1000) { verdict = 'not_monetized'; detail = 'It has under 1,000 subscribers, so it can’t earn from ads yet. It might earn a little from fans.'; }
+  else if (score >= 60) { verdict = 'likely'; detail = 'Several strong signs point that way, but nothing public proves it for certain.'; }
+  else if (score >= 30) { verdict = 'likely'; detail = 'There are good signs, such as ads on most of its recent videos, but nothing that proves it.'; }
+  else if (checked.length >= 3 && !checked.some((a) => a.ads) && !licensed) { verdict = 'unlikely'; detail = 'None of the recent videos we checked had ads, and there are no other signs.'; }
+  else { verdict = 'unknown'; detail = 'It’s big enough to be monetized, but the public signs are mixed or missing.'; }
+
+  const notes = [];
+  if (verdict === 'likely' || verdict === 'unknown') notes.push('Ads alone don’t prove it: YouTube can run ads on channels it doesn’t pay. Memberships, a Store tab or YouTube’s own label are the only public proof.');
   if (madeForKids) notes.push('This channel is marked as made for kids, so it can’t offer memberships and shows fewer ads.');
-  if (verdict === 'not_monetized' && subs != null && subs < 1000) {
-    notes.push('Rare exception: a channel that was monetized before and then lost subscribers can stay monetized.');
-  }
-  return { verdict, detail, evidence, notes };
+  if (verdict === 'not_monetized' && subs != null && subs < 1000) notes.push('Rare exception: a channel that was monetized before and then lost subscribers can stay monetized.');
+  const confidence = { monetized: 'Proven', not_monetized: disproof || scraped.flag === 'false' ? 'Proven' : 'Very likely', likely: score >= 60 ? 'High' : 'Medium', unlikely: 'Medium', unknown: 'Low' }[verdict];
+  return { verdict, detail, confidence, score, evidence: signs.map(({ label, value, weight }) => ({ label, value, weight })), notes };
 }
 
 export async function analyzeChannel(raw, key, fetchFn = fetch, given = null) {
@@ -240,7 +262,14 @@ export async function analyzeChannel(raw, key, fetchFn = fetch, given = null) {
     scrapeChannel(`https://www.youtube.com/channel/${id}`, fetchFn).catch((e) => ({ error: e.message })),
   ]);
   const summary = summarize(videos);
-  const mon = monetization(stats, scraped, c.status?.madeForKids);
+  // Check ads on up to 3 recent long videos (at least 3 days old, not live). One at a time to be gentle with YouTube.
+  const adChecks = [];
+  const sample = videos.filter((v) => !v.isShort && !v.isLive && v.ageDays >= 3 && v.duration >= 120).slice(0, 3);
+  for (const v of sample) {
+    adChecks.push(await scrapeVideoAds(v.id, fetchFn).catch((e) => ({ id: v.id, error: e.message })));
+    if (adChecks.at(-1).error) break; // YouTube is pushing back: stop instead of asking again
+  }
+  const mon = monetization(stats, scraped, c.status?.madeForKids, videos, adChecks);
 
   return {
     ok: true,
@@ -258,6 +287,7 @@ export async function analyzeChannel(raw, key, fetchFn = fetch, given = null) {
     summary,
     shortsMethod,
     monetization: mon,
+    adChecks,
     verdict: mon.verdict,
     earnings: earnings(stats, summary, mon.verdict),
     videos,
@@ -271,9 +301,10 @@ export async function analyzeVideo(raw, key, fetchFn = fetch) {
   const v = d.items?.[0];
   if (!v) throw new CheckError('Couldn’t find that video. It may be private or deleted.', 404);
 
-  const [channel, talk] = await Promise.all([
+  const [channel, talk, ads] = await Promise.all([
     analyzeChannel(null, key, fetchFn, { kind: 'channel', url: `https://www.youtube.com/channel/${v.snippet.channelId}` }),
     videoComments(v.id, key, fetchFn),
+    scrapeVideoAds(v.id, fetchFn).catch(() => null),
   ]);
   const desc = v.snippet.description || '';
   const fromList = channel.videos.find((x) => x.id === v.id);
@@ -344,6 +375,7 @@ export async function analyzeVideo(raw, key, fetchFn = fetch) {
       high: Math.round((views / 1000) * r.high),
     },
     comments: talk,
+    ads: ads && { ...ads, licensed: !!v.contentDetails.licensedContent },
     channel: { ...channel.channel, stats: channel.stats, verdict: channel.verdict, detail: channel.monetization.detail },
   };
 }

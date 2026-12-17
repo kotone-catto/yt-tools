@@ -147,8 +147,13 @@ function channelInfo(html, fallbackUrl) {
   const joinButton =
     /"sponsorButton"\s*:/.test(html) ||
     /"buttonViewModel"\s*:\s*\{[^{}]*"title"\s*:\s*"Join"/.test(html) ||
-    /"targetId"\s*:\s*"sponsorships-button"/.test(html);
-  const store = /"tabRenderer"\s*:\s*\{[^{}]*"title"\s*:\s*"Store"/.test(html);
+    /"targetId"\s*:\s*"sponsorships-button"/.test(html) ||
+    /FLOW_TYPE_SPONSORSHIPS_PURCHASE/.test(html);
+  // A "Store" tab (YouTube Shopping) is only available to Partner Program channels.
+  // Its tab link carries params that decode to "store"; checking both avoids matching other text.
+  const store =
+    /"params"\s*:\s*"EgVzdG9yZ[^"]*"[^{}]*\}\}\s*,\s*"title"\s*:\s*"Store"/.test(html) ||
+    /"tabRenderer"\s*:\s*\{[^{}]*"title"\s*:\s*"Store"/.test(html);
   return {
     id,
     store,
@@ -170,4 +175,26 @@ export async function scrapeChannel(url, fetchFn = fetch) {
   const info = channelInfo(html, url);
   const flag = monetizationFlag(html);
   return { ...info, flag: flag === 'conflict' ? null : flag };
+}
+
+// Ads scheduled on one video, read from its watch page. Ads alone are not proof of
+// monetization (YouTube can run ads on channels it doesn't pay), but mid-roll breaks
+// are normally only placed on monetized videos.
+export async function scrapeVideoAds(id, fetchFn = fetch) {
+  const html = await getPage(`https://www.youtube.com/watch?v=${id}&hl=en&gl=US`, fetchFn);
+  if (!/"videoDetails"\s*:/.test(html)) throw new CheckError('YouTube didn’t show the video page this time.', 502);
+  const kinds = [...html.matchAll(/"kind"\s*:\s*"AD_PLACEMENT_KIND_(START|MILLISECONDS|END)"/g)].map((m) => m[1]);
+  const offsets = [...html.matchAll(/"offsetStartMilliseconds"\s*:\s*"(\d+)"/g)].map((m) => Number(m[1])).filter((n) => n > 0);
+  const placements = /"adPlacements"\s*:\s*\[\s*\{/.test(html);
+  const playerAds = /"playerAds"\s*:\s*\[\s*\{/.test(html);
+  const slots = /"adSlots"\s*:\s*\[\s*\{/.test(html);
+  const midrolls = new Set(offsets).size || kinds.filter((k) => k === 'MILLISECONDS').length;
+  return {
+    id,
+    ads: placements || playerAds || slots,
+    preroll: kinds.includes('START') || (placements && !kinds.length),
+    midrolls,
+    postroll: kinds.includes('END'),
+    midrollTimes: [...new Set(offsets)].sort((a, b) => a - b).slice(0, 20).map((ms) => Math.round(ms / 1000)),
+  };
 }

@@ -21,8 +21,18 @@ const clock = (s) => {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = String(s % 60).padStart(2, '0');
   return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`;
 };
-const LABEL = { monetized: 'Monetized', not_monetized: 'Not monetized', unknown: 'Unknown' };
+const LABEL = { monetized: 'Monetized', likely: 'Probably monetized', unknown: 'Can’t tell', unlikely: 'Probably not monetized', not_monetized: 'Not monetized' };
+const WEIGHT = { proof: 'proves it', strong: 'strong sign', supporting: 'supporting sign', against: 'rules it out' };
+const mmss = (t) => `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+function adText(a) {
+  if (!a) return 'couldn’t check this time';
+  if (!a.ads) return 'no ads scheduled';
+  const parts = [a.preroll && 'before the video', a.midrolls && `${a.midrolls} mid-roll break${a.midrolls === 1 ? '' : 's'}${a.midrollTimes?.length ? ' (at ' + a.midrollTimes.slice(0, 6).map(mmss).join(', ') + (a.midrollTimes.length > 6 ? '…' : '') + ')' : ''}`, a.postroll && 'at the end'].filter(Boolean);
+  return 'yes' + (parts.length ? ': ' + parts.join(', ') : '') + (a.midrolls ? '' : ' (YouTube doesn’t show whether there are breaks in the middle)');
+}
 const ICON = {
+  likely: '<svg viewBox="0 0 56 56"><circle cx="28" cy="28" r="26" fill="none" stroke="currentColor" stroke-width="4" stroke-dasharray="6 5"/><path d="M16 29l8 8 16-17" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  unlikely: '<svg viewBox="0 0 56 56"><circle cx="28" cy="28" r="26" fill="none" stroke="currentColor" stroke-width="4" stroke-dasharray="6 5"/><path d="M18 18l20 20M38 18L18 38" stroke="currentColor" stroke-width="5" stroke-linecap="round"/></svg>',
   monetized: '<svg viewBox="0 0 56 56"><circle cx="28" cy="28" r="26" fill="none" stroke="currentColor" stroke-width="4"/><path d="M16 29l8 8 16-17" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   not_monetized: '<svg viewBox="0 0 56 56"><circle cx="28" cy="28" r="26" fill="none" stroke="currentColor" stroke-width="4"/><path d="M18 18l20 20M38 18L18 38" stroke="currentColor" stroke-width="5" stroke-linecap="round"/></svg>',
   unknown: '<svg viewBox="0 0 56 56"><circle cx="28" cy="28" r="26" fill="none" stroke="currentColor" stroke-width="4"/><path d="M21 22a7 7 0 1 1 10 6c-2 1-3 2-3 5" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><circle cx="28" cy="41" r="3" fill="currentColor"/></svg>',
@@ -115,10 +125,10 @@ function channelHtml(d) {
     ? `<div class="money">${money(e.recent30.mid)} <small>likely · could be ${money(e.recent30.low)} to ${money(e.recent30.high)}</small></div>
        <p class="muted">Based on the ${m.last30.uploads} videos uploaded in the last 30 days. Older videos keep earning too, so the real monthly total is usually higher.</p>
        ${e.lifetime ? `<p class="muted">Estimated all-time earnings: <b>${money(e.lifetime.low)} to ${money(e.lifetime.high)}</b> from ${compact(s.views)} total views.</p>` : ''}
-       ${d.verdict === 'unknown' ? '<p class="note">This only applies if the channel is monetized, which we couldn’t confirm.</p>' : ''}`
+       ${d.verdict !== 'monetized' ? '<p class="note">This only applies if the channel is monetized, which we couldn’t confirm.</p>' : ''}`
     : `<div class="money">$0 <small>from ads</small></div><p class="muted">The channel isn’t monetized, so it earns nothing from YouTube ads. It may still earn from sponsors.</p>`;
   return `
-  <div class="verdict ${d.verdict}">${ICON[d.verdict]}<div><b>${LABEL[d.verdict]}</b><span>${esc(mon.detail)}</span></div></div>
+  <div class="verdict ${d.verdict}">${ICON[d.verdict]}<div><b>${LABEL[d.verdict]}</b><span>${esc(mon.detail)}</span><small class="conf">How sure: ${esc(mon.confidence)}</small></div></div>
   <div class="panel">
     <div class="who">${safeUrl(c.avatar) ? `<img src="${esc(c.avatar)}" alt="" referrerpolicy="no-referrer">` : ''}
       <div><a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.name)}</a>
@@ -136,7 +146,8 @@ function channelHtml(d) {
     </div>
     <div class="cols">
       <div><h2>Estimated earnings, last 30 days</h2>${earn}</div>
-      <div><h2>Why we think so</h2><ul class="ev">${mon.evidence.map((x) => `<li><span>${esc(x.label)}</span><em>${esc(x.value)}</em></li>`).join('')}</ul>
+      <div><h2>Why we think so</h2><ul class="ev">${mon.evidence.map((x) => `<li class="w-${esc(x.weight)}"><span>${esc(x.label)}${WEIGHT[x.weight] ? `<span class="wt">${WEIGHT[x.weight]}</span>` : ''}</span><em>${esc(x.value)}</em></li>`).join('')}</ul>
+        ${d.adChecks?.length ? `<h3 style="margin-top:14px">Ads on the recent videos we checked</h3>${d.adChecks.map((a) => { const v = d.videos.find((x) => x.id === a.id); return `<div class="quote">${esc(v ? v.title : a.id)}<small>${esc(a.error ? 'couldn’t check this time' : adText(a))}</small></div>`; }).join('')}` : ''}
         ${mon.notes.map((n) => `<p class="note">${esc(n)}</p>`).join('')}</div>
     </div>
     <details><summary>Best days and times to upload, from this channel’s results</summary>${timing(d)}</details>
@@ -280,6 +291,10 @@ $('video-form').addEventListener('submit', (ev) => {
           <p class="muted">From the ${d.comments.sampled} most relevant comments.</p>`}
       </div>
     </div>
+    <div class="card"><h2>Ads on this video</h2>
+      <p class="adline"><b>${esc(adText(d.ads))}</b></p>
+      ${d.ads?.licensed ? '<p class="muted">This video is managed by a YouTube content partner, which is a strong sign it earns money.</p>' : ''}
+      <p class="muted">${d.ads?.ads ? 'Ads can still differ from viewer to viewer and by country.' : d.ads ? 'YouTube didn’t schedule ads for us. Some viewers or countries may still see some.' : 'YouTube was busy, so try again in a few minutes.'} Ads alone don’t prove the channel is paid: YouTube can show ads on channels it doesn’t pay.</p></div>
     <p class="note">Thumbnail and title tests, and how many people click, are only visible to the channel’s owner, so no outside tool can show them. To see how a thumbnail looks next to yours, use the Thumbnail lab.</p>
     <div class="acts">
       <button type="button" data-act="outliers">Find outliers like this video</button>

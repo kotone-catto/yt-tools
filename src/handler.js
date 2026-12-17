@@ -1,6 +1,8 @@
 import { CheckError, parseInput } from './checker.js';
 import { analyzeChannel, analyzeVideo, findOutliers, channelCounts, videoCounts } from './yt.js';
 
+// Bump when results change shape, so cached answers from an older version aren't reused.
+const CACHE_VERSION = 'v5';
 const CACHE_SECONDS = 60 * 60;
 const VIDEO_CACHE_SECONDS = 10 * 60; // videos change fast: reuse for 10 minutes only // reuse a result for 1 hour, so numbers stay fresh but YouTube is asked less
 
@@ -21,7 +23,7 @@ const ROUTES = {
 async function cachedKey(name, run, ttl = CACHE_SECONDS) {
   const cache = typeof caches !== 'undefined' ? caches.default : null;
   if (!cache) return run();
-  const key = new Request('https://cache.internal/' + encodeURIComponent(name));
+  const key = new Request(`https://cache.internal/${CACHE_VERSION}/` + encodeURIComponent(name));
   const hit = await cache.match(key);
   if (hit) return hit.json();
   const result = await run();
@@ -52,7 +54,7 @@ async function cached(name, raw, run) {
   const cache = typeof caches !== 'undefined' ? caches.default : null; // Cloudflare only
   if (!cache) return run();
   const p = parseInput(raw); // friendly error for bad links before anything is fetched
-  const key = new Request(`https://cache.internal${name}/${p.kind}/${encodeURIComponent(p.id || p.url.toLowerCase())}`);
+  const key = new Request(`https://cache.internal/${CACHE_VERSION}${name}/${p.kind}/${encodeURIComponent(p.id || p.url.toLowerCase())}`);
   const hit = await cache.match(key);
   if (hit) return hit.json();
   const result = await run();

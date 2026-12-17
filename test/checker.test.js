@@ -24,7 +24,7 @@ test('reads the old flag', () => {
 });
 
 // A fake YouTube: API answers plus a channel page.
-function fakeYouTube({ subs = 50000, hidden = false, join = false, store = false, flag = null, pageStatus = 200 } = {}) {
+function fakeYouTube({ subs = 50000, hidden = false, join = false, store = false, flag = null, pageStatus = 200, ads = null, licensed = false } = {}) {
   const vids = [
     { id: 'aaaaaaaaaaa', age: 1, views: 5000, dur: 'PT10M', short: false },
     { id: 'bbbbbbbbbbb', age: 5, views: 20000, dur: 'PT12M', short: false },
@@ -36,10 +36,16 @@ function fakeYouTube({ subs = 50000, hidden = false, join = false, store = false
   return async (url) => {
     const u = new URL(url);
     const p = u.searchParams;
+    if (u.hostname === 'www.youtube.com' && u.pathname === '/watch') {
+      if (!ads) return { ok: false, status: 429, url, text: async () => '' };
+      const page = '"videoDetails":{}' + (ads === 'none' ? '' : '"adPlacements":[{"adPlacementRenderer":{"config":{"adPlacementConfig":{"kind":"AD_PLACEMENT_KIND_START","adTimeOffset":{"offsetStartMilliseconds":"0"}}}}}' +
+        (ads === 'mid' ? ',{"adPlacementRenderer":{"config":{"adPlacementConfig":{"kind":"AD_PLACEMENT_KIND_MILLISECONDS","adTimeOffset":{"offsetStartMilliseconds":"240000"}}}}}' : '') + ']');
+      return { ok: true, status: 200, url, text: async () => page };
+    }
     if (u.hostname === 'www.youtube.com') {
       const page = `<link rel="canonical" href="https://www.youtube.com/channel/${CH}">"externalId":"${CH}"` +
         (flag ? `{"key":"is_monetization_enabled","value":"${flag}"}` : '') + (join ? '"sponsorButton":{}' : '') +
-        (store ? '"tabRenderer":{"endpoint":{},"title":"Store"}' : '');
+        (store ? '"tabRenderer":{"endpoint":{"browseEndpoint":{"browseId":"UCx","params":"EgVzdG9yZfIGBAoCGgA%3D","canonicalBaseUrl":"/@test"}},"title":"Store","trackingParams":"x"}' : '');
       return { ok: pageStatus === 200, status: pageStatus, url, text: async () => page };
     }
     const path = u.pathname.split('/').pop();
@@ -58,7 +64,7 @@ function fakeYouTube({ subs = 50000, hidden = false, join = false, store = false
       return ok({ items: vids.filter((v) => ids.includes(v.id)).map((v) => ({ id: v.id,
         snippet: { title: 'Video ' + v.id, channelId: CH, publishedAt: day(v.age), thumbnails: {} },
         statistics: { viewCount: String(v.views), likeCount: String(v.views / 20), commentCount: '10' },
-        contentDetails: { duration: v.dur }, status: {} })) });
+        contentDetails: { duration: v.dur, licensedContent: licensed }, status: {} })) });
     }
     if (path === 'commentThreads') return ok({ items: [
       { snippet: { totalReplyCount: 2, topLevelComment: { snippet: { textDisplay: 'Can you review the Sony one next?', likeCount: 40 } } } },
@@ -84,6 +90,32 @@ test('big channel with Join button is monetized', async () => {
 test('big channel without proof is unknown', async () => {
   const r = await analyzeChannel('@test', 'k', fakeYouTube());
   assert.equal(r.verdict, 'unknown');
+});
+
+test('mid-roll ads and partner-managed videos make it very likely', async () => {
+  const r = await analyzeChannel('@test', 'k', fakeYouTube({ ads: 'mid', licensed: true }));
+  assert.equal(r.verdict, 'likely');
+  assert.equal(r.monetization.confidence, 'High');
+  assert.ok(r.adChecks.length >= 2 && r.adChecks.every((a) => a.midrolls === 1 && a.preroll));
+  assert.ok(r.monetization.evidence.some((e) => /mid-roll/.test(e.label)));
+});
+
+test('ads on recent videos alone mean probably monetized', async () => {
+  const r = await analyzeChannel('@test', 'k', fakeYouTube({ ads: 'pre' }));
+  assert.equal(r.verdict, 'likely');
+  assert.equal(r.monetization.confidence, 'Medium');
+  assert.ok(!r.monetization.evidence.some((e) => /mid-roll/.test(e.label)), 'no mid-roll claim when none were seen');
+});
+
+test('no ads anywhere and no other signs means probably not', async () => {
+  const r = await analyzeChannel('@test', 'k', fakeYouTube({ ads: 'none' }));
+  assert.equal(r.verdict, 'unlikely');
+});
+
+test('proof beats everything else', async () => {
+  const r = await analyzeChannel('@test', 'k', fakeYouTube({ store: true, ads: 'none' }));
+  assert.equal(r.verdict, 'monetized');
+  assert.match(r.monetization.detail, /Store/);
 });
 
 test('under 500 subscribers is not monetized', async () => {
