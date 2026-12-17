@@ -341,6 +341,7 @@ export async function analyzeVideo(raw, key, fetchFn = fetch) {
   const peers = channel.videos.filter((x) => x.isShort === isShort);
   const rank = peers.length ? peers.filter((x) => x.views > views).length + 1 : null;
   const r = isShort ? RPM.short : RPM.long;
+  let vm;
 
   return {
     ok: true,
@@ -388,15 +389,16 @@ export async function analyzeVideo(raw, key, fetchFn = fetch) {
       of: peers.length,
       note: ageDays < 3 ? 'This video is less than 3 days old and still picking up views, so check back in a few days for a fairer picture.' : null,
     },
+    monetization: (vm = videoMonetization({ isShort, duration: dur, madeForKids: !!v.status?.madeForKids, licensed: !!v.contentDetails.licensedContent, ads, channel })),
     earnings: {
-      applies: channel.verdict !== 'not_monetized',
+      applies: vm.verdict === 'monetized' || vm.verdict === 'likely',
       low: Math.round((views / 1000) * r.low),
       mid: Math.round((views / 1000) * r.mid),
       high: Math.round((views / 1000) * r.high),
     },
     comments: talk,
     ads: ads && { ...ads, licensed: !!v.contentDetails.licensedContent },
-    channel: { ...channel.channel, stats: channel.stats, verdict: channel.verdict, detail: channel.monetization.detail },
+    channel: { ...channel.channel, stats: channel.stats, verdict: channel.verdict, detail: channel.monetization.detail, confidence: channel.monetization.confidence },
   };
 }
 
@@ -562,4 +564,52 @@ export async function videoCounts(raw, key, fetchFn = fetch) {
     watching: live?.concurrentViewers != null ? num(live.concurrentViewers) : null,
     at: new Date().toISOString(),
   };
+}
+
+// Is this one video earning money? A video can only earn if its channel is paid by YouTube,
+// and then only if ads actually run on it (or, for Shorts, through the shared Shorts ad pool).
+export function videoMonetization({ isShort, duration, madeForKids, licensed, ads, channel }) {
+  const ch = channel.verdict;
+  const chLabel = { monetized: 'yes', likely: 'probably', unknown: 'can’t tell', unlikely: 'probably not', not_monetized: 'no' }[ch];
+  const evidence = [];
+  const add = (label, value, weight) => evidence.push({ label, value, weight });
+  add('Channel is monetized', `${chLabel}${channel.monetization.confidence ? ` (how sure: ${channel.monetization.confidence.toLowerCase()})` : ''}`,
+    ch === 'monetized' ? 'proof' : ch === 'not_monetized' ? 'against' : ch === 'likely' ? 'strong' : 'info');
+  const adsKnown = !!ads && !isShort;
+  if (!isShort) {
+    add('Ads scheduled on this video', !ads ? 'couldn’t check, YouTube was busy' : ads.ads ? 'yes' : 'no', ads?.ads ? 'strong' : 'info');
+    if (ads?.midrolls) add('Mid-roll ad breaks', String(ads.midrolls), 'strong');
+  }
+  add('Managed by a YouTube content partner', licensed ? 'yes' : 'no', licensed ? 'strong' : 'info');
+  if (madeForKids) add('Made for kids', 'yes (fewer, simpler ads)', 'info');
+  if (isShort) add('Format', 'Short (earns from the shared Shorts ad pool)', 'info');
+  else if (duration >= 480) add('Long enough for mid-roll ads (8+ minutes)', 'yes', 'info');
+
+  let verdict, detail, confidence;
+  const notes = [];
+  if (ch === 'not_monetized') {
+    verdict = 'not_monetized'; confidence = channel.monetization.confidence;
+    detail = 'This video can’t earn money because its channel isn’t monetized.';
+    if (ads?.ads) notes.push('Ads may still show on it, but YouTube keeps that money, not the creator.');
+  } else if (isShort) {
+    verdict = ch === 'monetized' ? 'monetized' : ch === 'likely' ? 'likely' : ch === 'unlikely' ? 'unlikely' : 'unknown';
+    confidence = ch === 'monetized' ? 'High' : ch === 'likely' ? 'Medium' : 'Low';
+    detail = ch === 'monetized' ? 'Shorts on monetized channels earn a share of YouTube’s Shorts ad money, based on their views.'
+      : ch === 'likely' ? 'The channel is probably monetized, so this Short probably earns from the Shorts ad pool.'
+      : 'Whether this Short earns depends on its channel, and we can’t confirm the channel is monetized.';
+  } else if (adsKnown && ads.ads) {
+    if (ch === 'monetized') { verdict = 'monetized'; confidence = 'Very high'; detail = 'The channel is monetized and YouTube is running ads on this video.'; }
+    else if (ch === 'likely') { verdict = 'likely'; confidence = 'High'; detail = 'YouTube is running ads on this video and its channel is probably monetized.'; }
+    else { verdict = 'likely'; confidence = 'Medium'; detail = 'YouTube is running ads on this video, but we couldn’t confirm its channel gets paid.'; }
+  } else if (adsKnown && !ads.ads) {
+    verdict = 'unlikely'; confidence = ch === 'monetized' ? 'Medium' : 'Low';
+    detail = ch === 'monetized' ? 'Its channel is monetized, but YouTube isn’t scheduling ads on this video.' : 'YouTube isn’t scheduling ads on this video.';
+    notes.push('The creator may have turned ads off for this video, YouTube may have limited its ads, or some viewers and countries may still see ads.');
+  } else {
+    if (ch === 'monetized') { verdict = 'likely'; confidence = licensed ? 'High' : 'Medium'; detail = 'Its channel is monetized, but we couldn’t check this video’s ads right now, so try again in a few minutes.'; }
+    else if (ch === 'likely') { verdict = 'likely'; confidence = 'Medium'; detail = 'Its channel is probably monetized. We couldn’t check this video’s ads right now.'; }
+    else { verdict = ch === 'unlikely' ? 'unlikely' : 'unknown'; confidence = 'Low'; detail = 'We couldn’t check this video’s ads, and its channel’s status is unclear.'; }
+  }
+  if (madeForKids && verdict !== 'not_monetized') notes.push('Made-for-kids videos show fewer ads, so they earn less per view.');
+  return { verdict, detail, confidence, evidence, notes };
 }

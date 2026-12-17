@@ -229,3 +229,15 @@ test('used-up daily allowance is reported with a code', async () => {
   const f = async () => ({ ok: false, status: 403, json: async () => ({ error: { errors: [{ reason: 'quotaExceeded' }] } }) });
   await assert.rejects(analyzeChannel('@test', 'k', f), (e) => e.code === 'quota' && /used up/.test(e.message));
 });
+
+test('video-level verdicts', async () => {
+  const { videoMonetization } = await import('../src/yt.js');
+  const ch = (verdict, confidence = 'Proven') => ({ verdict, monetization: { confidence } });
+  const base = { isShort: false, duration: 600, madeForKids: false, licensed: true };
+  assert.equal(videoMonetization({ ...base, ads: { ads: true }, channel: ch('monetized') }).verdict, 'monetized');
+  assert.equal(videoMonetization({ ...base, ads: { ads: false }, channel: ch('monetized') }).verdict, 'unlikely');
+  assert.equal(videoMonetization({ ...base, ads: null, channel: ch('monetized') }).verdict, 'likely');
+  const nm = videoMonetization({ ...base, ads: { ads: true }, channel: ch('not_monetized') });
+  assert.equal(nm.verdict, 'not_monetized'); assert.match(nm.notes[0], /YouTube keeps/);
+  assert.equal(videoMonetization({ ...base, isShort: true, ads: null, channel: ch('monetized') }).verdict, 'monetized');
+});

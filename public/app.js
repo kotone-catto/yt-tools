@@ -196,14 +196,54 @@ function channelHtml(d) {
 }
 
 let lastChannelLink = '';
+// A pasted video or Short gets a verdict for that video; a channel link gets the whole channel.
+const isVideoLink = (s) => /youtu\.be\/|[?&]v=[\w-]{11}|\/(shorts|live|embed)\/[\w-]{11}/i.test(s) || /^[\w-]{11}$/.test(s.trim());
+
+function videoMonHtml(d) {
+  const v = d.video, m = d.monetization, c = d.channel, s = d.stats, e = d.earnings;
+  const LV = { monetized: 'This video is monetized', likely: 'Probably monetized', unknown: 'Can’t tell', unlikely: 'Probably not monetized', not_monetized: 'Not monetized' };
+  return `
+  <div class="verdict ${m.verdict}">${ICON[m.verdict]}<div><b>${LV[m.verdict]}</b><span>${esc(m.detail)}</span>${m.confidence ? `<small class="conf">How sure: ${esc(m.confidence)}</small>` : ''}</div></div>
+  <div class="panel">
+    <div class="vrow">
+      <a href="${esc(v.url)}" target="_blank" rel="noopener">${img(v.thumb, 'Thumbnail')}</a>
+      <div><h2>${esc(v.title)}</h2>
+        <p class="muted">${ago(v.published)}${v.duration ? ' · ' + clock(v.duration) : ''}${v.isShort ? ' · Short' : ''}</p>
+        <p class="adline">Ads: <b>${esc(v.isShort ? 'Shorts earn from a shared ad pool' : adText(d.ads))}</b></p></div>
+    </div>
+    <div class="tiles">
+      <div class="tile"><b>${compact(s.views)}</b><span>Views</span></div>
+      <div class="tile"><b>${s.likesHidden ? '~' + compact(s.likesEstimate?.likes) : compact(s.likes)}</b><span>${s.likesHidden ? 'Likes, estimated (hidden by the creator)' : 'Likes'}</span></div>
+      <div class="tile"><b>${vphFmt(s.vph)}</b><span>Views an hour since it went up</span></div>
+      <div class="tile"><b>${e.applies ? money(e.mid) : '$0'}</b><span>${e.applies ? `Likely earned so far (${money(e.low)} to ${money(e.high)})` : 'Earned from YouTube ads'}</span></div>
+    </div>
+    <div class="cols">
+      <div><h2>Why we think so</h2><ul class="ev">${m.evidence.map((x) => `<li class="w-${esc(x.weight)}"><span>${esc(x.label)}${WEIGHT[x.weight] ? `<span class="wt">${WEIGHT[x.weight]}</span>` : ''}</span><em>${esc(x.value)}</em></li>`).join('')}</ul>
+        ${m.notes.map((n) => `<p class="note">${esc(n)}</p>`).join('')}</div>
+      <div><h2>Its channel</h2>
+        <div class="who">${safeUrl(c.avatar) ? `<img src="${esc(c.avatar)}" alt="" referrerpolicy="no-referrer">` : ''}<div><a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.name)}</a><small>${c.stats.hidden ? 'subscribers hidden' : compact(c.stats.subscribers) + ' subscribers'}</small></div></div>
+        <p><span class="pill ${c.verdict}">${LABEL[c.verdict]}</span> <span class="muted">${esc(c.detail)}</span></p>
+        <div class="acts"><button type="button" data-act="whole">Check the whole channel</button><button type="button" data-act="deep">See full video details</button></div>
+      </div>
+    </div>
+    <p class="muted">Numbers as of ${new Date(d.checkedAt).toLocaleString()}.</p>
+  </div>`;
+}
 $('check-form').addEventListener('submit', (ev) => {
   ev.preventDefault();
   const link = $('check-url').value.trim();
   if (!link) return $('check-url').focus();
   busy($('check-form'), $('check-out'), 'Asking YouTube…', async () => {
-    const d = await api('/api/channel', { url: link });
-    lastChannelLink = link;
-    $('check-out').innerHTML = channelHtml(d);
+    if (isVideoLink(link)) {
+      const d = await api('/api/video', { url: link });
+      lastChannelLink = d.channel.url;
+      lastVideo = { link, d };
+      $('check-out').innerHTML = videoMonHtml(d);
+    } else {
+      const d = await api('/api/channel', { url: link });
+      lastChannelLink = link;
+      $('check-out').innerHTML = channelHtml(d);
+    }
   });
 });
 $('check-out').addEventListener('click', (e) => {
@@ -211,6 +251,8 @@ $('check-out').addEventListener('click', (e) => {
   if (!b) return;
   if (b.dataset.act === 'compare') { $('cmp-1').value = lastChannelLink; go('compare'); $('cmp-2').focus(); }
   if (b.dataset.act === 'lab') { $('fill-url').value = lastChannelLink; go('thumbnails'); $('fill-form').requestSubmit(); }
+  if (b.dataset.act === 'whole') { $('check-url').value = lastChannelLink; $('check-form').requestSubmit(); return; }
+  if (b.dataset.act === 'deep') { $('video-url').value = lastVideo?.link || ''; go('video'); $('video-form').requestSubmit(); return; }
   if (b.dataset.act === 'calc') { $('calc-url').value = lastChannelLink; go('calculator'); $('calc-load').requestSubmit(); }
 });
 examples($('check-form'), [['@MrBeast', '@MrBeast'], ['@mkbhd', '@mkbhd'], ['A video link', 'https://youtu.be/dQw4w9WgXcQ']], (v) => { $('check-url').value = v; $('check-form').requestSubmit(); });
@@ -303,7 +345,7 @@ $('video-form').addEventListener('submit', (ev) => {
         ? `<div class="tile"><b>~${compact(s.likesEstimate?.likes)}</b><span>Likes, estimated: the creator hides them. Based on ${esc(s.likesEstimate?.basis || 'a typical like rate')}.</span></div>`
         : `<div class="tile"><b>${compact(s.likes)}</b><span>Likes (${full(s.likes)}) · ${pct(s.likeRate)} of viewers</span></div>`}
       <div class="tile"><b>${compact(s.comments)}</b><span>Comments · ${pct(s.commentRate)}</span></div>
-      <div class="tile"><b>${e.applies ? money(e.mid) : '$0'}</b><span>${e.applies ? `Likely earned so far (${money(e.low)} to ${money(e.high)})` : 'From ads, because the channel isn’t monetized'}</span></div>
+      <div class="tile"><b>${e.applies ? money(e.mid) : '$0'}</b><span>${e.applies ? `Likely earned so far (${money(e.low)} to ${money(e.high)})` : 'Earned from YouTube ads'}</span></div>
     </div>
     <div class="cols">
       <div><h2>Title, tags and description</h2>
