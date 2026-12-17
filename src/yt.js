@@ -398,7 +398,7 @@ export async function analyzeVideo(raw, key, fetchFn = fetch) {
     },
     ads: ads && { ...ads, licensed: !!v.contentDetails.licensedContent },
     // The channel's recent uploads, so the page can show where this video ranks among them.
-    peers: channel.videos.filter((x) => x.id !== v.id).map((x) => ({ id: x.id, views: x.views, vph: x.vph, likes: x.likes, comments: x.comments, isShort: x.isShort, ageDays: x.ageDays })),
+    peers: channel.videos.filter((x) => x.id !== v.id).map((x) => ({ id: x.id, views: x.views, vph: x.vph, likes: x.likes, comments: x.comments, isShort: x.isShort, ageDays: x.ageDays, thumb: x.thumb })),
     channel: { ...channel.channel, stats: channel.stats, verdict: channel.verdict, detail: channel.monetization.detail, confidence: channel.monetization.confidence },
   };
 }

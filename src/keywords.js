@@ -102,3 +102,25 @@ export async function keywordCompetition(raw, opts = {}, key, fetchFn = fetch) {
     results: Number(s.pageInfo?.totalResults || 0), top: top.slice(0, 10), checkedAt: new Date().toISOString(),
   };
 }
+
+// How popular one exact phrase is: the fewer letters someone has to type before YouTube
+// suggests it, the more people search it. Returns 0–100.
+export async function keywordPopularity(raw, opts = {}, fetchFn = fetch) {
+  const q = clean(raw).toLowerCase();
+  if (q.length < 2) throw new CheckError('Type a keyword.');
+  const hl = code2(opts.hl, 'en'), gl = code2(opts.gl, 'us');
+  // Try a handful of prefix lengths: a few letters, then each word boundary, then the full phrase.
+  const cuts = new Set([2, 3, 4, 6, 8].filter((n) => n < q.length));
+  [...q.matchAll(/ /g)].forEach((m) => { cuts.add(m.index); cuts.add(m.index + 2); });
+  cuts.add(q.length);
+  const lens = [...cuts].filter((n) => n >= 2 && n <= q.length).sort((a, b) => a - b).slice(0, 12);
+  const results = await Promise.all(lens.map((n) => suggestOnce(q.slice(0, n), hl, gl, fetchFn).then((list) => ({ n, list: list.map((x) => x.toLowerCase().trim()) }))));
+  const hit = results.find((r) => r.list.includes(q));
+  let popularity = 0, typed = null, rank = null;
+  if (hit) {
+    typed = hit.n; rank = hit.list.indexOf(q) + 1;
+    popularity = Math.round(Math.max(5, 100 * (1 - (hit.n - 2) / Math.max(q.length, 6))) - (rank - 1) * 2);
+  }
+  const level = popularity >= 60 ? 'high' : popularity >= 30 ? 'medium' : popularity > 0 ? 'low' : 'rare';
+  return { ok: true, query: q, popularity: Math.max(0, Math.min(100, popularity)), level, typed, rank };
+}

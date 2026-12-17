@@ -264,3 +264,15 @@ test('keyword competition levels', async () => {
   assert.equal((await keywordCompetition('budget camera', {}, 'k', mk(5e6))).level, 'high');
   assert.equal((await keywordCompetition('budget camera', {}, 'k', mk(2000))).level, 'low');
 });
+
+test('keyword popularity from how early YouTube suggests it', async () => {
+  const { keywordPopularity } = await import('../src/keywords.js');
+  const f = (needs) => async (url) => { const q = new URL(url).searchParams.get('q');
+    const list = q.length >= needs ? ['budget camera for youtube', 'other'] : ['other'];
+    return { ok: true, text: async () => JSON.stringify([q, list]) }; };
+  const early = await keywordPopularity('budget camera for youtube', {}, f(3));
+  const late = await keywordPopularity('budget camera for youtube', {}, f(20));
+  const never = await keywordPopularity('budget camera for youtube', {}, f(99));
+  assert.ok(early.popularity > late.popularity, `${early.popularity} > ${late.popularity}`);
+  assert.equal(never.popularity, 0); assert.equal(never.level, 'rare');
+});

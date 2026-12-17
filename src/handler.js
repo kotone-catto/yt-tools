@@ -1,9 +1,9 @@
 import { CheckError, parseInput } from './checker.js';
 import { analyzeChannel, analyzeVideo, findOutliers, channelCounts, videoCounts } from './yt.js';
-import { suggestKeywords, keywordCompetition } from './keywords.js';
+import { suggestKeywords, keywordCompetition, keywordPopularity } from './keywords.js';
 
 // Bump when results change shape, so cached answers from an older version aren't reused.
-const CACHE_VERSION = 'v8';
+const CACHE_VERSION = 'v9';
 const CACHE_SECONDS = 60 * 60;
 const VIDEO_CACHE_SECONDS = 10 * 60; // videos change fast: reuse for 10 minutes only // reuse a result for 1 hour, so numbers stay fresh but YouTube is asked less
 
@@ -20,6 +20,8 @@ const ROUTES = {
   '/api/counts': true,
   '/api/likes': true,
   '/api/suggest': true,
+  '/api/kwpop': true,
+  '/api/img': true,
   '/api/competition': true,
 };
 
@@ -66,6 +68,16 @@ async function cached(name, raw, run) {
   return result;
 }
 
+// Lets the page read YouTube thumbnail pixels (for the thumbnail score). Only YouTube's image hosts.
+async function imageRelay(u) {
+  let target;
+  try { target = new URL(u); } catch { return new Response('Bad image link', { status: 400 }); }
+  if (target.protocol !== 'https:' || !['i.ytimg.com', 'yt3.ggpht.com', 'i9.ytimg.com'].includes(target.hostname)) return new Response('Not allowed', { status: 403 });
+  const r = await fetch(target.toString(), { cf: { cacheTtl: 86400, cacheEverything: true } });
+  if (!r.ok) return new Response('Image not found', { status: 404 });
+  return new Response(r.body, { headers: { 'content-type': r.headers.get('content-type') || 'image/jpeg', 'cache-control': 'public, max-age=86400' } });
+}
+
 export async function handle(request, env = {}) {
   const url = new URL(request.url);
   // Site name and credit line, editable in Cloudflare → Settings → Variables (SITE_NAME, CREDIT).
@@ -80,6 +92,11 @@ export async function handle(request, env = {}) {
       const o = Object.fromEntries(url.searchParams);
       return json(await cachedKey(`/api/suggest/${o.gl}/${o.hl}/${(o.q || '').toLowerCase()}`, () => suggestKeywords(o.q, o), 6 * 3600));
     }
+    if (url.pathname === '/api/kwpop') {
+      const o = Object.fromEntries(url.searchParams);
+      return json(await cachedKey(`/api/kwpop/${o.gl}/${o.hl}/${(o.q || '').toLowerCase()}`, () => keywordPopularity(o.q, o), 6 * 3600));
+    }
+    if (url.pathname === '/api/img') return imageRelay(url.searchParams.get('u'));
     if (url.pathname === '/api/competition') {
       const o = Object.fromEntries(url.searchParams);
       return json(await cachedKey(`/api/competition/${o.region}/${(o.q || '').toLowerCase()}`, () => keywordCompetition(o.q, o, env.YT_API_KEY), 6 * 3600));

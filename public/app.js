@@ -217,6 +217,44 @@ document.addEventListener('click', (e) => {
   if (metric) { card.querySelectorAll('[data-metric]').forEach((b) => b.classList.toggle('on', b === metric)); card.querySelector('.chart-wrap').innerHTML = barChart(a.vids, metric.dataset.metric); }
 });
 
+// ---------- overall score for a published video ----------
+function videoScoreShell() { return `<div class="card analytics" id="vscore"><div class="an-head"><h2>Video score</h2><span class="muted">Working it out…</span></div></div>`; }
+async function fillVideoScore(d) {
+  const box = $('vscore'); if (!box) return;
+  const v = d.video, s = d.stats, p = d.performance;
+  // Guess the main keyword: the first tag, else the longest shared phrase isn't knowable, so leave it out.
+  const kwd = (v.tags[0] || '').toLowerCase();
+  const seo = seoChecks(kwd, v.title, v.description.text || '', v.tags);
+  const title = titleScore(v.title, kwd);
+  const peers = (d.peers || []).filter((x) => x.isShort === v.isShort);
+  const rivalStats = await Promise.all(peers.filter((x) => x.thumb).slice(0, 12).map((x) => imgStats('/api/img?u=' + encodeURIComponent(x.thumb)).then((st) => ({ ...st, views: x.views })).catch(() => null)));
+  const thumb = v.thumb ? await thumbScore('/api/img?u=' + encodeURIComponent(v.thumb), rivalStats).catch(() => null) : null;
+  // Performance: views versus the channel's usual (2× usual ≈ 85, 4× and up = 100).
+  const mult = p.multiple;
+  const perf = mult == null ? null : Math.round(mult >= 4 ? 100 : mult >= 1 ? 60 + 25 * Math.log2(mult) : Math.max(10, 60 * mult));
+  const rate = (k) => { const vals = peers.map((x) => (x.views ? (x[k] || 0) / x.views : null)).filter((x) => x != null); return vals.length ? median(vals) : null; };
+  const lr = rate('likes'), cr = rate('comments');
+  const myLr = s.likes != null && s.views ? s.likes / s.views : null, myCr = s.comments != null && s.views ? s.comments / s.views : null;
+  const rel = (mine, usual) => (mine == null || !usual ? null : Math.max(10, Math.min(100, Math.round(60 * (mine / usual)))));
+  const engParts = [rel(myLr, lr), rel(myCr, cr)].filter((x) => x != null);
+  const eng = engParts.length ? Math.round(engParts.reduce((a, b) => a + b, 0) / engParts.length) : null;
+  const parts = [
+    { name: 'Performance', s: perf, w: 35, tip: mult != null && mult < 1 ? `Getting ${mult}× the channel’s usual views. Packaging (title and thumbnail) is the usual fix.` : null },
+    { name: 'Thumbnail', s: thumb?.total ?? null, w: 20, tip: thumb && thumb.parts.filter((x) => x.s < 70).sort((a, b) => a.s - b.s)[0]?.tip },
+    { name: 'Title', s: title.total, w: 15, tip: title.parts.filter((x) => x.s < 80).sort((a, b) => a.s - b.s)[0]?.tip },
+    { name: 'SEO', s: seo.score, w: 15, tip: seo.c.find((x) => !x.ok)?.tip },
+    { name: 'Engagement', s: eng, w: 15, tip: eng != null && eng < 55 ? 'Fewer likes and comments than usual for this channel: ask a question in the video, pin a comment.' : null },
+  ].filter((x) => x.s != null);
+  const total = Math.round(parts.reduce((a, x) => a + x.s * x.w, 0) / parts.reduce((a, x) => a + x.w, 0));
+  const grade = total >= 80 ? 'Excellent' : total >= 65 ? 'Good' : total >= 50 ? 'Average' : 'Needs work';
+  const tips = parts.filter((x) => x.tip && x.s < 75).sort((a, b) => a.s - b.s).slice(0, 3);
+  box.innerHTML = `<div class="an-head"><h2>Video score</h2><span class="muted">${kwd ? `Main keyword taken from its first tag: “${esc(kwd)}”` : 'This video has no tags, so its keyword is unknown'}</span></div>
+    <div class="vscore"><div class="score-ring" style="--p:${total}"><b>${total}</b><span>${grade}</span></div>
+      <div>${hbars(parts.map((x) => ({ name: x.name, value: x.s })), (n) => String(n))}</div></div>
+    ${tips.length ? `<h3>What would help most</h3>${tips.map((x) => `<p class="note"><b>${esc(x.name)}:</b> ${esc(x.tip)}</p>`).join('')}` : '<p class="note">No big weak spots. Nice work.</p>'}
+    <p class="muted">Performance and engagement are compared with the channel’s own recent ${v.isShort ? 'Shorts' : 'videos'}; the thumbnail is compared with the channel’s other thumbnails. An estimate, not YouTube’s own data.</p>`;
+}
+
 // ---------- best time to upload ----------
 // Groups a channel's settled long uploads by weekday and time of day (viewer's local time),
 // and compares each group's median views with the channel's typical video.
@@ -455,6 +493,7 @@ $('video-form').addEventListener('submit', (ev) => {
       <div class="tile"><b>${compact(s.comments)}</b><span>Comments · ${pct(s.commentRate)}</span></div>
       <div class="tile"><b>${e.applies ? money(e.mid) : '$0'}</b><span>${e.applies ? `Likely earned so far (${money(e.low)} to ${money(e.high)})` : 'Earned from YouTube ads'}</span></div>
     </div>
+    ${videoScoreShell()}
     ${videoAnalytics(d)}
     <div class="cols">
       <div><h2>Title, tags and description</h2>
@@ -489,6 +528,7 @@ $('video-form').addEventListener('submit', (ev) => {
       <button type="button" data-act="lab">Put this video next to my thumbnails</button>
       <button type="button" data-act="channel">Check this channel</button>
     </div>`;
+    fillVideoScore(d);
   });
 });
 $('video-out').addEventListener('click', (e) => {
@@ -576,6 +616,86 @@ $('o-out').addEventListener('click', (e) => {
   setMode('topic'); $('o-q').value = b.dataset.word; $('o-form').requestSubmit();
 });
 
+// ---------- title score (shared by Compare titles and the Thumbnail lab) ----------
+const POWER = ['best','worst','secret','secrets','never','always','why','how','mistake','mistakes','stop','finally','surprising','shocking','easy','fast','ultimate','honest','truth','actually','vs','tried','tested','free','cheap','new','only','every','nobody','everyone','biggest','smallest','perfect','real','proven','simple','instantly','hack','hacks','fix','wrong','right','before','after'];
+function titleScore(title, kwd = '') {
+  const t = title.trim(), tl = t.toLowerCase(), k = kwd.trim().toLowerCase(), len = [...t].length;
+  const words = t.split(/\s+/).filter(Boolean);
+  const caps = words.filter((w) => w.length > 2 && w === w.toUpperCase() && /[A-Z]/.test(w)).length;
+  const parts = [
+    { name: 'Length', w: 20, s: len >= 30 && len <= 60 ? 100 : (len >= 20 && len < 30) || (len > 60 && len <= 70) ? 60 : 20, tip: len > 70 ? 'Shorten it: over 70 characters gets cut off.' : len < 30 ? 'A bit short: 30 to 60 characters works best.' : 'Trim to 60 characters or fewer.' },
+    k ? { name: 'Keyword near the start', w: 20, s: tl.indexOf(k) > -1 && tl.indexOf(k) < 40 ? 100 : tl.includes(k) ? 60 : 0, tip: tl.includes(k) ? 'Move the keyword nearer the start.' : 'Use your keyword, ideally in the first few words.' } : null,
+    { name: 'Fits on a phone', w: 10, s: len <= 55 ? 100 : 55, tip: 'Phones show about 55 characters; put the hook first.' },
+    { name: 'Has a number', w: 10, s: /\d/.test(t) ? 100 : 40, tip: 'Numbers (“9 cameras”, “$200”) tend to draw clicks.' },
+    { name: 'Strong words', w: 15, s: words.some((w) => POWER.includes(w.toLowerCase().replace(/[^a-z]/g, ''))) ? 100 : 40, tip: 'Add a strong word: best, tested, mistake, why, finally…' },
+    { name: 'Sparks curiosity', w: 10, s: /\?|\(|\[|\bvs\b/i.test(t) ? 100 : 50, tip: 'A question, a (bracket) or a “vs” makes people curious.' },
+    { name: 'Not shouting', w: 10, s: caps <= 1 && !/[!?]{2,}/.test(t) ? 100 : 30, tip: 'Keep capitals to one word and drop “!!!”.' },
+    { name: 'Word count', w: 5, s: words.length >= 4 && words.length <= 12 ? 100 : 50, tip: '4 to 12 words reads best.' },
+  ].filter(Boolean);
+  const total = Math.round(parts.reduce((a, p) => a + p.s * p.w, 0) / parts.reduce((a, p) => a + p.w, 0));
+  return { total: t ? total : 0, parts };
+}
+
+// ---------- thumbnail score (read from the image itself) ----------
+// Image traits that matter at YouTube sizes: brightness, contrast, colour, clutter, standing out
+// from the videos around it, and resemblance to the best-performing thumbnails nearby.
+function loadImg(src) { return new Promise((res, rej) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => res(i); i.onerror = rej; i.src = src; }); }
+const imgStatsCache = new Map();
+async function imgStats(src) {
+  if (imgStatsCache.has(src)) return imgStatsCache.get(src);
+  const p = (async () => {
+    const im = await loadImg(src);
+    const W = 160, H = 90, c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    // cover-crop to 16:9 like YouTube
+    const r = Math.max(W / im.naturalWidth, H / im.naturalHeight), w = im.naturalWidth * r, h = im.naturalHeight * r;
+    g.drawImage(im, (W - w) / 2, (H - h) / 2, w, h);
+    const d = g.getImageData(0, 0, W, H).data, n = W * H, L = new Float32Array(n);
+    let sl = 0, sr = 0, sg = 0, sb = 0, srg = 0, syb = 0, srg2 = 0, syb2 = 0;
+    for (let i = 0; i < n; i++) {
+      const R = d[i * 4], G = d[i * 4 + 1], B = d[i * 4 + 2];
+      const l = (0.2126 * R + 0.7152 * G + 0.0722 * B) / 255; L[i] = l; sl += l; sr += R; sg += G; sb += B;
+      const rg = R - G, yb = 0.5 * (R + G) - B; srg += rg; syb += yb; srg2 += rg * rg; syb2 += yb * yb;
+    }
+    const mean = sl / n; let v = 0; for (let i = 0; i < n; i++) v += (L[i] - mean) ** 2;
+    const mrg = srg / n, myb = syb / n;
+    const colorful = Math.sqrt(srg2 / n - mrg * mrg + (syb2 / n - myb * myb)) + 0.3 * Math.sqrt(mrg * mrg + myb * myb);
+    let edges = 0;
+    for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+      const i = y * W + x;
+      const gx = L[i - W + 1] + 2 * L[i + 1] + L[i + W + 1] - L[i - W - 1] - 2 * L[i - 1] - L[i + W - 1];
+      const gy = L[i + W - 1] + 2 * L[i + W] + L[i + W + 1] - L[i - W - 1] - 2 * L[i - W] - L[i - W + 1];
+      if (Math.hypot(gx, gy) > 0.5) edges++;
+    }
+    return { bright: mean, contrast: Math.sqrt(v / n), colorful, clutter: edges / ((W - 2) * (H - 2)), rgb: [sr / n, sg / n, sb / n] };
+  })();
+  imgStatsCache.set(src, p);
+  return p;
+}
+const lin = (x, a, b) => Math.max(0, Math.min(1, (x - a) / (b - a)));
+async function thumbScore(src, rivals) {
+  const s = await imgStats(src);
+  const parts = [
+    { name: 'Brightness', w: 15, s: Math.round(s.bright < 0.4 ? 30 + 70 * lin(s.bright, 0.2, 0.4) : s.bright > 0.72 ? 100 - 70 * lin(s.bright, 0.72, 0.92) : 100), tip: s.bright < 0.4 ? 'Too dark: brighten it so it pops on small screens.' : 'Very bright: add some darker areas for depth.' },
+    { name: 'Contrast', w: 20, s: Math.round(30 + 70 * lin(s.contrast, 0.1, 0.25)), tip: 'Push contrast: make the subject stand clearly apart from the background.' },
+    { name: 'Colour', w: 15, s: Math.round(30 + 70 * lin(s.colorful, 15, 60)), tip: 'Looks dull next to other videos: add a bold colour.' },
+    { name: 'Clean at small size', w: 20, s: Math.round(s.clutter < 0.02 ? 70 : 100 - 70 * lin(s.clutter, 0.12, 0.35)), tip: s.clutter < 0.02 ? 'Very plain: one clear subject or a few big words would help.' : 'Too busy to read when tiny: fewer elements, bigger subject, fewer words.' },
+  ];
+  const ok = rivals.filter(Boolean);
+  if (ok.length >= 3) {
+    const avg = [0, 1, 2].map((i) => ok.reduce((a, r) => a + r.rgb[i], 0) / ok.length);
+    const dist = Math.hypot(...s.rgb.map((v, i) => v - avg[i])) + 120 * Math.abs(s.bright - ok.reduce((a, r) => a + r.bright, 0) / ok.length);
+    parts.push({ name: 'Stands out', w: 15, s: Math.round(30 + 70 * lin(dist, 15, 90)), tip: 'Blends into the videos around it: try a colour none of them use.' });
+    const top = [...ok].sort((a, b) => (b.views || 0) - (a.views || 0)).slice(0, Math.max(3, Math.ceil(ok.length / 2)));
+    const f = (x) => [x.bright, x.contrast * 2, Math.min(x.colorful / 100, 1), x.clutter * 2];
+    const tf = top.map(f), mean = [0, 1, 2, 3].map((i) => tf.reduce((a, v) => a + v[i], 0) / tf.length);
+    const diff = f(s).reduce((a, v, i) => a + Math.abs(v - mean[i]), 0) / 4;
+    parts.push({ name: 'Like top videos', w: 15, s: Math.round(100 * (1 - lin(diff, 0.03, 0.3))), tip: 'Different from what’s working nearby: compare brightness, colour and busyness with the top videos.' });
+  }
+  const total = Math.round(parts.reduce((a, p) => a + p.s * p.w, 0) / parts.reduce((a, p) => a + p.w, 0));
+  return { total, parts, stats: s };
+}
+
 // ---------- keywords ----------
 const kw = { list: [], picked: new Set() };
 const visitorLang = () => (navigator.language || 'en').split('-')[0];
@@ -629,6 +749,56 @@ $('kw-out').addEventListener('click', async (e) => {
 });
 examples($('kw-form'), [['budget camera', 'budget camera'], ['meal prep', 'meal prep'], ['minecraft build', 'minecraft build']], (v) => { $('kw-q').value = v; $('kw-form').requestSubmit(); });
 
+$('kw-tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-kwmode]'); if (!b) return;
+  document.querySelectorAll('#kw-tabs [data-kwmode]').forEach((x) => x.classList.toggle('on', x === b));
+  for (const m of ['explore', 'compare', 'titles']) $('kw-' + m).hidden = m !== b.dataset.kwmode;
+});
+// Compare keywords: popularity (how early YouTube suggests it) × how open the competition is = opportunity.
+$('kwc-form').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const qs = [1, 2, 3, 4].map((i) => $('kwc-' + i).value.trim()).filter(Boolean);
+  if (qs.length < 2) { $('kwc-out').innerHTML = '<div class="err">Add at least two keywords to compare.</div>'; return; }
+  busy($('kwc-form'), $('kwc-out'), `Checking ${qs.length} keywords…`, async () => {
+    const rows = await Promise.all(qs.map(async (q) => {
+      const [pop, comp] = await Promise.all([api('/api/kwpop', { q, hl: visitorLang(), gl: visitorRegion() }), api('/api/competition', { q, region: visitorRegion() }).catch((e) => ({ error: e }))]);
+      const open = comp.error ? null : { low: 1, medium: 0.65, high: 0.35 }[comp.level];
+      return { q, pop, comp, score: open == null ? null : Math.round(pop.popularity * open) };
+    }));
+    const quota = rows.find((r) => r.comp.error?.code === 'quota');
+    const best = Math.max(...rows.map((r) => r.score ?? -1));
+    const LV = { low: 'Easy to rank', medium: 'Some competition', high: 'Crowded' };
+    const PL = { high: 'Searched a lot', medium: 'Searched sometimes', low: 'Niche', rare: 'Rarely searched' };
+    $('kwc-out').innerHTML = `${quota ? quotaHtml() : ''}<div class="cmp-cards">${rows.map((r) => `
+      <div class="card kwc ${r.score === best && best > 0 ? 'winner' : ''}">
+        ${r.score === best && best > 0 ? '<span class="win">Best opportunity</span>' : ''}
+        <h3>${esc(r.q)}</h3>
+        <div class="score-ring sm" style="--p:${r.score ?? 0}"><b>${r.score ?? '—'}</b><span>opportunity</span></div>
+        <div class="goal-row"><div class="goal-top"><span>Popularity</span><b>${r.pop.popularity}</b></div><div class="gbar"><i style="width:${r.pop.popularity}%"></i></div><small class="muted">${PL[r.pop.level]}${r.pop.typed ? ` · suggested after ${r.pop.typed} letters` : ''}</small></div>
+        ${r.comp.error ? `<p class="muted">Competition: ${esc(r.comp.error.message)}</p>` : `<p><span class="pill comp-${r.comp.level}">${LV[r.comp.level]}</span></p>
+          <div class="minis"><div><b>${compact(r.comp.medianSubscribers)}</b><span>usual subs on page one</span></div><div><b>${r.comp.smallChannels} of ${r.comp.top.length}</b><span>from channels under 10K</span></div></div>`}
+      </div>`).join('')}</div>
+      <p class="muted">Opportunity = how much people search it × how open page one is. Popularity comes from how few letters someone types before YouTube suggests the phrase.</p>`;
+    startResetTimers();
+  });
+});
+// Compare titles: live scoring as you type.
+function titlesCompare() {
+  const k = $('tc-kw').value;
+  const ts = [1, 2, 3, 4].map((i) => ({ L: 'ABCD'[i - 1], t: $('tc-' + i).value.trim() })).filter((x) => x.t);
+  if (!ts.length) { $('tc-out').innerHTML = '<p class="muted">Type two or more title ideas to compare them.</p>'; return; }
+  const sc = ts.map((x) => ({ ...x, r: titleScore(x.t, k) }));
+  const best = Math.max(...sc.map((x) => x.r.total));
+  $('tc-out').innerHTML = `<div class="cmp-cards">${sc.map((x) => `
+    <div class="card kwc ${x.r.total === best && sc.length > 1 ? 'winner' : ''}">${x.r.total === best && sc.length > 1 ? '<span class="win">Strongest title</span>' : ''}
+      <h3>Title ${x.L}</h3><p class="serp">${esc(x.t)}</p>
+      <div class="score-ring sm" style="--p:${x.r.total}"><b>${x.r.total}</b><span>title score</span></div>
+      <ul class="checks">${x.r.parts.map((p) => `<li class="${p.s >= 80 ? 'ok' : 'no'}"><span>${p.s >= 80 ? '✓' : '!'}</span><div><b>${esc(p.name)}</b>${p.s >= 80 ? '' : `<small>${esc(p.tip)}</small>`}</div></li>`).join('')}</ul>
+    </div>`).join('')}</div>
+    <p class="muted">Scored on what’s known to help titles get clicked. It can’t predict real results; YouTube Studio’s Test &amp; Compare can.</p>`;
+}
+for (const id of ['tc-kw', 'tc-1', 'tc-2', 'tc-3', 'tc-4']) $(id).addEventListener('input', titlesCompare);
+
 // ---------- upload kit ----------
 document.querySelector('.kit-tabs').addEventListener('click', (e) => {
   const b = e.target.closest('[data-kit]'); if (!b) return;
@@ -637,9 +807,7 @@ document.querySelector('.kit-tabs').addEventListener('click', (e) => {
 });
 const check = (ok, text, tip) => ({ ok, text, tip });
 // Title, description and tag checks, based on YouTube's own guidance and common SEO practice.
-function seo() {
-  const kwd = $('seo-kw').value.trim().toLowerCase(), title = $('seo-title').value.trim(), desc = $('seo-desc').value, tagsRaw = $('seo-tags').value;
-  const tags = tagsRaw.split(',').map((t) => t.trim()).filter(Boolean);
+function seoChecks(kwd, title, desc, tags) {
   const tl = title.toLowerCase(), dl = desc.toLowerCase();
   const hashtags = desc.match(/#[\p{L}\p{N}_]+/gu) || [];
   const stamps = (desc.match(/^\s*\(?\d{1,2}:\d{2}(?::\d{2})?\)?\s/gm) || []).length;
@@ -659,7 +827,12 @@ function seo() {
     check(kwd && tags.some((t) => t.toLowerCase() === kwd), 'Keyword is one of your tags', 'Put your main keyword first in your tags.'),
     check(tags.join(', ').length <= 500, `Tags use ${tags.join(', ').length} of 500 characters`, 'YouTube rejects tags over 500 characters in total.'),
   ];
-  const score = Math.round((c.filter((x) => x.ok).length / c.length) * 100);
+  return { c, score: Math.round((c.filter((x) => x.ok).length / c.length) * 100) };
+}
+function seo() {
+  const kwd = $('seo-kw').value.trim().toLowerCase(), title = $('seo-title').value.trim(), desc = $('seo-desc').value;
+  const tags = $('seo-tags').value.split(',').map((t) => t.trim()).filter(Boolean);
+  const { c, score } = seoChecks(kwd, title, desc, tags);
   const grade = score >= 85 ? 'Ready to publish' : score >= 60 ? 'Nearly there' : 'Needs work';
   $('seo-out').innerHTML = `<div class="score-ring" style="--p:${score}"><b>${score}</b><span>${grade}</span></div>
     <ul class="checks">${c.map((x) => `<li class="${x.ok ? 'ok' : 'no'}"><span>${x.ok ? '✓' : '!'}</span><div><b>${esc(x.text)}</b>${x.ok ? '' : `<small>${esc(x.tip)}</small>`}</div></li>`).join('')}</ul>
@@ -787,6 +960,7 @@ function titleCount() {
   $('t-count').innerHTML = `${n} / 100 characters · ${n > 70 ? '<span class="warn">cut off in search results</span>' : n > 55 ? 'may be cut off on phones' : 'fits everywhere'}`;
 }
 for (const id of ['t-title', 't-channel', 't-views', 't-age', 't-dur']) $(id).addEventListener('input', () => { titleCount(); drawPreviews(); });
+$('t-kw').addEventListener('input', queueScores);
 $('t-avatar').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) { if (lab.avatar) URL.revokeObjectURL(lab.avatar); lab.avatar = URL.createObjectURL(f); drawPreviews(); } });
 addEventListener('keydown', (e) => {
   if ($('view-thumbnails').hidden || /input|select|textarea/i.test(e.target.tagName)) return;
@@ -849,7 +1023,44 @@ function previewSet(theme) {
   </div>`;
 }
 
+// Package score for each of A, B and C: thumbnail + title + how well they work together.
+let scoreRun = 0;
+async function drawScores() {
+  const run = ++scoreRun;
+  const vs = lab.variants.map((x, i) => ({ i, img: x.img, title: x.title || v('t-title') })).filter((x) => x.img);
+  if (!vs.length) { $('scores').innerHTML = '<h2>Scores</h2><p class="muted">Add a thumbnail above to get a score for it, its title, and how well they work together.</p>'; return; }
+  $('scores').innerHTML = '<h2>Scores</h2><p class="wait">Reading your thumbnails…</p>';
+  const rivalStats = await Promise.all(lab.rivals.slice(0, 12).map((r) => (r.thumb ? imgStats('/api/img?u=' + encodeURIComponent(r.thumb)).then((s) => ({ ...s, views: r.views })).catch(() => null) : null)));
+  const res = await Promise.all(vs.map(async (x) => {
+    const th = await thumbScore(x.img, rivalStats).catch(() => null);
+    const ti = titleScore(x.title, v('t-kw'));
+    let pkg = th ? Math.round(th.total * 0.55 + ti.total * 0.45) : ti.total;
+    const notes = [];
+    if (th && [...x.title].length > 60 && th.stats.clutter > 0.2) { pkg -= 6; notes.push('Long title and a busy thumbnail compete for attention: simplify one of them.'); }
+    if (th && th.total >= 75 && ti.total < 55) notes.push('Strong thumbnail held back by its title.');
+    if (th && ti.total >= 75 && th.total < 55) notes.push('Strong title held back by its thumbnail.');
+    return { ...x, th, ti, pkg: Math.max(0, Math.min(100, pkg)), notes };
+  }));
+  if (run !== scoreRun) return;
+  const best = Math.max(...res.map((r) => r.pkg));
+  const weakest = (parts) => parts.filter((p) => p.s < 80).sort((a, b) => a.s - b.s)[0];
+  $('scores').innerHTML = `<div class="an-head"><h2>Scores</h2><span class="muted">${lab.rivals.length ? `Compared with the ${Math.min(12, lab.rivals.length)} real videos around yours` : 'Load real videos to compare against the feed'}</span></div>
+    <div class="cmp-cards">${res.map((r) => {
+      const tipT = r.th && weakest(r.th.parts), tipTi = weakest(r.ti.parts);
+      return `<div class="card kwc ${r.pkg === best && res.length > 1 ? 'winner' : ''}">${r.pkg === best && res.length > 1 ? '<span class="win">Best package</span>' : ''}
+        <h3>${'ABC'[r.i]} · thumbnail + title</h3>
+        <div class="score-ring sm" style="--p:${r.pkg}"><b>${r.pkg}</b><span>overall</span></div>
+        <div class="minis"><div><b>${r.th ? r.th.total : '—'}</b><span>thumbnail</span></div><div><b>${r.ti.total}</b><span>title</span></div></div>
+        ${r.th ? hbars(r.th.parts.map((p) => ({ name: p.name, value: p.s })), (n) => String(n)) : '<p class="muted">Couldn’t read this image.</p>'}
+        ${[tipT && tipT.tip, tipTi && tipTi.tip, ...r.notes].filter(Boolean).slice(0, 3).map((t) => `<p class="note">${esc(t)}</p>`).join('')}
+      </div>`; }).join('')}</div>
+    <p class="muted">An estimate from the image and the words, not real click data: only YouTube Studio’s Test &amp; Compare measures clicks.</p>`;
+}
+var scoreTimer;
+function queueScores() { clearTimeout(scoreTimer); scoreTimer = setTimeout(drawScores, 350); }
+
 function drawPreviews() {
+  queueScores();
   const themes = lab.theme === 'both' ? ['dark', 'light'] : [lab.theme];
   $('previews').className = 'pv-wrap';
   $('previews').innerHTML = themes.map(previewSet).join('');
@@ -1087,7 +1298,7 @@ fetch('/api/config').then((r) => r.json()).then((c) => {
 }).catch(() => {});
 setMode('trending');
 titleCount();
-seo(); chapters(); ypp();
+seo(); chapters(); ypp(); titlesCompare();
 calc();
 drawSlots();
 drawPreviews();

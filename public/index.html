@@ -99,12 +99,45 @@
 
 <section id="view-keywords" class="view" hidden>
   <h1>Keyword research</h1>
-  <p class="lede">See what people actually type into YouTube search about your topic, how popular each phrase is, and how hard it is to rank for. Tick the ones you like to copy them as tags or hashtags.</p>
+  <p class="lede">See what people actually type into YouTube search, compare keywords to find the best opening, and score title ideas against each other.</p>
+  <div class="seg kit-tabs" role="group" aria-label="Keyword tools" id="kw-tabs">
+    <button type="button" data-kwmode="explore" class="on">Explore</button>
+    <button type="button" data-kwmode="compare">Compare keywords</button>
+    <button type="button" data-kwmode="titles">Compare titles</button>
+  </div>
+  <div id="kw-explore">
   <form class="ask" id="kw-form">
     <input id="kw-q" type="text" autocomplete="off" placeholder="A topic, for example budget camera" aria-label="Topic or keyword">
     <button type="submit">Find keywords</button>
   </form>
   <div id="kw-out" aria-live="polite"></div>
+  </div>
+
+  <div id="kw-compare" hidden>
+    <form id="kwc-form" class="grid-in">
+      <input id="kwc-1" type="text" autocomplete="off" placeholder="Keyword 1" aria-label="Keyword 1">
+      <input id="kwc-2" type="text" autocomplete="off" placeholder="Keyword 2" aria-label="Keyword 2">
+      <input id="kwc-3" type="text" autocomplete="off" placeholder="Keyword 3 (optional)" aria-label="Keyword 3">
+      <input id="kwc-4" type="text" autocomplete="off" placeholder="Keyword 4 (optional)" aria-label="Keyword 4">
+      <button type="submit">Compare</button>
+    </form>
+    <div id="kwc-out" aria-live="polite"></div>
+  </div>
+
+  <div id="kw-titles" hidden>
+    <div class="card kit">
+      <div class="fields">
+        <label>Main keyword (optional, makes the score sharper)<input id="tc-kw" type="text" autocomplete="off" placeholder="e.g. budget camera"></label>
+        <div class="grid-two">
+          <label>Title A<input id="tc-1" type="text" maxlength="100" placeholder="First title idea"></label>
+          <label>Title B<input id="tc-2" type="text" maxlength="100" placeholder="Second title idea"></label>
+          <label>Title C (optional)<input id="tc-3" type="text" maxlength="100"></label>
+          <label>Title D (optional)<input id="tc-4" type="text" maxlength="100"></label>
+        </div>
+      </div>
+      <div id="tc-out" aria-live="polite"></div>
+    </div>
+  </div>
 </section>
 
 <section id="view-kit" class="view" hidden>
@@ -161,6 +194,7 @@
     <div class="slots" id="slots"></div>
     <div class="fields">
       <label>Video title<input id="t-title" type="text" maxlength="100" value="I tried every budget camera so you don’t have to"></label>
+      <label>Main keyword (optional, sharpens the title score)<input id="t-kw" type="text" autocomplete="off" placeholder="e.g. budget camera"></label>
       <p class="hint" id="t-count"></p>
       <label>Channel name<input id="t-channel" type="text" maxlength="60" value="Your channel"></label>
       <div class="row3">
@@ -176,6 +210,8 @@
       <p class="hint" id="fill-status">Leave this empty to see what’s trending in your country around your video.</p>
     </div>
   </div>
+
+  <div class="card" id="scores"></div>
 
   <div class="bar">
     <div class="seg" role="group" aria-label="Thumbnail shown in previews" id="variant-btns"></div>

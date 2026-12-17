@@ -519,3 +519,16 @@ ul.checks b{font-weight:600;font-size:14.5px;display:block}ul.checks small{color
 #previews[data-squint=gray] .th{filter:grayscale(1)}
 #previews[data-squint=blur] .th{filter:blur(2.5px)}
 @media(max-width:700px){.kit-tabs,.an-tabs,.seg.mini{flex-wrap:nowrap;overflow-x:auto;max-width:100%;scrollbar-width:none}.kit-tabs button,.an-tabs button,.seg.mini button{flex:none}}
+
+/* compare cards (keywords, titles, lab scores) */
+.cmp-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:14px;margin-top:16px;align-items:start}
+.kwc{position:relative;margin:0}.kwc h3{color:var(--ink);font-size:16px;margin:0 0 10px;overflow-wrap:anywhere}
+.kwc.winner{box-shadow:var(--gshadow),0 0 0 2px var(--accent)!important}
+.win{position:absolute;top:-11px;right:14px;background:var(--accent);color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:99px}
+.score-ring.sm{width:104px;height:104px}.score-ring.sm b{font-size:30px}
+.grid-two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px}
+#kw-titles .kit{display:grid;gap:16px}
+#scores{margin-top:18px}#scores h2{margin:0}
+.vscore{display:grid;grid-template-columns:auto minmax(0,1fr);gap:22px;align-items:center;margin-bottom:10px}.vscore .score-ring{margin:0}
+@media(max-width:600px){.vscore{grid-template-columns:1fr}.vscore .score-ring{margin:0 auto}}
+.score-ring.sm span{font-size:11px}
