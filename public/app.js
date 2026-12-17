@@ -726,15 +726,15 @@ const liquid = (() => {
   };
 })();
 
-// Glass style: Liquid, Clear (default), Frosted, Tinted or Solid. Remembered only in this browser.
+// Glass style: Liquid (default), Clear, Frosted, Tinted or Solid. Remembered only in this browser.
 { const pick = $('glass-style');
-  pick.value = document.documentElement.dataset.glass || 'clear';
+  pick.value = document.documentElement.dataset.glass || 'liquid';
   if (pick.value === 'liquid') liquid.start();
   pick.addEventListener('change', () => {
     const g = pick.value;
-    if (g === 'clear') delete document.documentElement.dataset.glass; else document.documentElement.dataset.glass = g;
+    document.documentElement.dataset.glass = g;
     g === 'liquid' ? liquid.start() : liquid.stop();
-    try { g === 'clear' ? localStorage.removeItem('ytt-glass') : localStorage.setItem('ytt-glass', g); } catch {}
+    try { g === 'liquid' ? localStorage.removeItem('ytt-glass') : localStorage.setItem('ytt-glass', g); } catch {}
   }); }
 fetch('/api/config').then((r) => r.json()).then((c) => {
   if (!c.ok) return;
