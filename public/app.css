@@ -560,3 +560,7 @@ ul.ev em{text-align:right;max-width:100%}
 .copyrow{flex-wrap:wrap}.copyrow .copy{flex:none}
 /* comparison table: readable column headers on phones */
 .cmp thead th{min-width:150px}.cmp thead th a{overflow-wrap:normal;word-break:normal}
+
+/* header: two rows everywhere (logo + switches, then every tab), tabs wrap instead of scrolling so none are hidden */
+.top .wrap{grid-template-areas:'brand mode' 'tabs tabs'!important;grid-template-columns:minmax(0,1fr) auto!important;gap:6px 12px!important}
+.top .tabs{flex-wrap:wrap;overflow:visible;row-gap:2px}
