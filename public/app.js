@@ -644,12 +644,68 @@ function setTheme(m) {
 document.querySelectorAll('[data-mode-set]').forEach((b) => b.addEventListener('click', () => setTheme(b.dataset.modeSet)));
 deviceDark.addEventListener('change', paintThemeButtons);
 paintThemeButtons();
-// Glass style: Clear (default), Frosted, Tinted or Solid. Remembered only in this browser.
+// ----- Liquid glass: a lens filter per surface that bends the page behind it -----
+// Only Chrome-based browsers apply SVG filters to what's behind an element; others keep the Clear look.
+const liquid = (() => {
+  const ua = navigator.userAgent;
+  const ok = /Chrome\/|Edg\//.test(ua) && !/CriOS|FxiOS|EdgiOS/.test(ua); // iPhone browsers all use Safari's engine
+  const SEL = '.top,.tabbar,.ask,.grid-in,#o-form,.panel,.card,.ctr,.lab .slots,.lab .fields,.calc .fields,.vhead,.bars>div,.scroll:has(table),.foot,.tile,.seg,.mode,.glass-pick select,.chip,.acts button';
+  const ns = 'http://www.w3.org/2000/svg';
+  let defs, ro, mo, n = 0, on = false;
+  const sized = new WeakMap();
+  // Displacement map: red pushes sideways, green up/down; 128 means "no bend". Strong near the edges, flat in the middle.
+  function map(w, h, e) {
+    const g = (id, x2, y2, horiz) => `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="${x2}" y2="${y2}">` +
+      // eased curve: strongest right at the edge, fading smoothly to no bend
+      (() => { const L = horiz ? w : h, k = e / L, pts = []; for (let i = 0; i <= 6; i++) { const t = i / 6, d = (1 - t) ** 2; pts.push([t * k, 128 + 90 * d]); pts.unshift; } const out = pts.slice(); for (let i = 6; i >= 0; i--) { const t = i / 6, d = (1 - t) ** 2; out.push([1 - t * k, 128 - 90 * d]); } return out.map(([o, v]) => [o, Math.round(v)]); })().map(([o, v]) => `<stop offset="${Math.max(0, Math.min(1, o))}" stop-color="rgb(${horiz ? v : 0},${horiz ? 0 : v},0)"/>`).join('') + '</linearGradient>';
+    const svg = `<svg xmlns="${ns}" width="${w}" height="${h}"><defs>${g('r', w, 0, true)}${g('g', 0, h, false)}</defs><rect width="${w}" height="${h}" fill="url(#r)"/><rect width="${w}" height="${h}" fill="url(#g)" style="mix-blend-mode:screen"/></svg>`;
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  }
+  function lens(el) {
+    const r = el.getBoundingClientRect();
+    const w = Math.max(8, Math.round(r.width / 4) * 4), h = Math.max(8, Math.round(r.height / 4) * 4);
+    const prev = sized.get(el);
+    if (prev && prev.w === w && prev.h === h) return;
+    const id = prev?.id || 'lq' + (++n);
+    const edge = Math.min(44, w / 3, h / 2.4);
+    const scale = Math.min(34, Math.max(10, Math.min(w, h) * 0.22));
+    let f = defs.querySelector('#' + id);
+    if (!f) { f = document.createElementNS(ns, 'filter'); f.id = id; defs.append(f); }
+    f.setAttribute('x', '0'); f.setAttribute('y', '0'); f.setAttribute('width', w); f.setAttribute('height', h);
+    f.setAttribute('filterUnits', 'userSpaceOnUse'); f.setAttribute('color-interpolation-filters', 'sRGB');
+    f.innerHTML = `<feImage href="${map(w, h, edge)}" x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="none" result="m0"/><feGaussianBlur in="m0" stdDeviation="2" result="m"/>` +
+      `<feDisplacementMap in="SourceGraphic" in2="m" scale="${scale}" xChannelSelector="R" yChannelSelector="G"/>`;
+    sized.set(el, { id, w, h });
+    const v = `url(#${id}) blur(0.6px) saturate(160%)`;
+    el.style.backdropFilter = v; el.style.webkitBackdropFilter = v;
+  }
+  function all() { document.querySelectorAll(SEL).forEach((el) => { if (el.offsetParent || getComputedStyle(el).position === 'fixed') { lens(el); ro.observe(el); } }); }
+  return {
+    ok,
+    start() {
+      if (!ok || on) return; on = true;
+      defs = document.createElementNS(ns, 'svg'); defs.id = 'lq-defs'; defs.setAttribute('aria-hidden', 'true'); document.body.append(defs);
+      ro = new ResizeObserver((items) => items.forEach((i) => on && lens(i.target)));
+      let t; mo = new MutationObserver(() => { clearTimeout(t); t = setTimeout(() => on && all(), 120); });
+      mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
+      addEventListener('hashchange', () => setTimeout(() => on && all(), 50));
+      all();
+    },
+    stop() {
+      if (!on) return; on = false; ro.disconnect(); mo.disconnect(); defs.remove();
+      document.querySelectorAll(SEL).forEach((el) => { el.style.backdropFilter = ''; el.style.webkitBackdropFilter = ''; });
+    },
+  };
+})();
+
+// Glass style: Liquid, Clear (default), Frosted, Tinted or Solid. Remembered only in this browser.
 { const pick = $('glass-style');
   pick.value = document.documentElement.dataset.glass || 'clear';
+  if (pick.value === 'liquid') liquid.start();
   pick.addEventListener('change', () => {
     const g = pick.value;
     if (g === 'clear') delete document.documentElement.dataset.glass; else document.documentElement.dataset.glass = g;
+    g === 'liquid' ? liquid.start() : liquid.stop();
     try { g === 'clear' ? localStorage.removeItem('ytt-glass') : localStorage.setItem('ytt-glass', g); } catch {}
   }); }
 fetch('/api/config').then((r) => r.json()).then((c) => {

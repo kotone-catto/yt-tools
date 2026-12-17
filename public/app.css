@@ -441,3 +441,9 @@ input,select{background:light-dark(rgba(255,255,255,.45),rgba(255,255,255,.07));
 .glass-pick::after{right:13px;width:6px;height:6px;margin-top:-4px}
 .mode{padding:3px}.mode button{min-height:30px;padding:0 13px;font-size:13.5px}
 @media(max-width:700px){.top{width:auto;margin:calc(8px + env(safe-area-inset-top)) 8px 0}}
+
+/* ===== Liquid: real bending of what's behind the glass (Chrome-based browsers) =====
+   Script gives each glass surface its own lens filter sized to it; elsewhere this looks like Clear. */
+:root[data-glass=liquid]{--tint:light-dark(rgba(255,255,255,.08),rgba(255,255,255,.035));--tint2:light-dark(rgba(255,255,255,.02),rgba(255,255,255,.008));--gblur:0.5px;--gsat:150%;--shine:light-dark(rgba(255,255,255,.5),rgba(255,255,255,.14));--bar1:light-dark(rgba(255,255,255,.3),rgba(40,40,48,.35));--bar2:light-dark(rgba(255,255,255,.14),rgba(26,26,32,.25))}
+:root[data-glass=liquid] .top,:root[data-glass=liquid] .tabbar{--barblur:6px}
+#lq-defs{position:absolute;width:0;height:0;overflow:hidden}
