@@ -316,9 +316,8 @@ export async function analyzeVideo(raw, key, fetchFn = fetch) {
   const v = d.items?.[0];
   if (!v) throw new CheckError('Couldn’t find that video. It may be private or deleted.', 404);
 
-  const [channel, talk, ads] = await Promise.all([
+  const [channel, ads] = await Promise.all([
     analyzeChannel(null, key, fetchFn, { kind: 'channel', url: `https://www.youtube.com/channel/${v.snippet.channelId}` }),
-    videoComments(v.id, key, fetchFn),
     scrapeVideoAds(v.id, fetchFn).catch(() => null),
   ]);
   const desc = v.snippet.description || '';
@@ -359,6 +358,7 @@ export async function analyzeVideo(raw, key, fetchFn = fetch) {
       tags: v.snippet.tags || [],
       titleLength: [...v.snippet.title].length,
       description: {
+        text: desc.slice(0, 5000), // YouTube descriptions are at most 5,000 characters
         length: desc.length,
         hashtags: [...new Set(desc.match(/#[\p{L}\p{N}_]+/gu) || [])].slice(0, 20),
         links: (desc.match(/https?:\/\/\S+/g) || []).length,
@@ -396,7 +396,6 @@ export async function analyzeVideo(raw, key, fetchFn = fetch) {
       mid: Math.round((views / 1000) * r.mid),
       high: Math.round((views / 1000) * r.high),
     },
-    comments: talk,
     ads: ads && { ...ads, licensed: !!v.contentDetails.licensedContent },
     channel: { ...channel.channel, stats: channel.stats, verdict: channel.verdict, detail: channel.monetization.detail, confidence: channel.monetization.confidence },
   };

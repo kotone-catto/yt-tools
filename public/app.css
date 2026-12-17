@@ -449,3 +449,6 @@ input,select{background:light-dark(rgba(255,255,255,.45),rgba(255,255,255,.07));
 #lq-defs{position:absolute;width:0;height:0;overflow:hidden}
 .vrow{display:grid;grid-template-columns:minmax(0,260px) minmax(0,1fr);gap:18px;align-items:start;margin-bottom:6px}.vrow img,.vrow .noimg{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:16px}.vrow h2{font-size:19px;margin:0 0 6px}
 @media(max-width:600px){.vrow{grid-template-columns:1fr}}
+.copyrow{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:16px 0 8px}.copyrow h3{margin:0}
+.copybox{margin:0;padding:12px 14px;border-radius:14px;background:var(--card);font:14px/1.5 var(--font);white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;box-shadow:inset 0 1px 3px light-dark(rgba(0,0,0,.06),rgba(0,0,0,.4))}
+.copybox.one{max-height:none}

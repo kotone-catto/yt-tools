@@ -46,6 +46,19 @@ async function api(path, params) {
   return d;
 }
 
+// Copies text and briefly says so on the button. Falls back to selecting text where the clipboard is blocked.
+function copyText(text, btn) {
+  const label = btn.textContent;
+  const done = (msg) => { btn.textContent = msg; setTimeout(() => { btn.textContent = label; }, 1800); };
+  const fallback = () => {
+    const t = document.createElement('textarea'); t.value = text; t.setAttribute('readonly', ''); t.style.position = 'fixed'; t.style.opacity = '0';
+    document.body.append(t); t.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch {}
+    t.remove(); done(ok ? 'Copied' : 'Couldn’t copy');
+  };
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(() => done('Copied'), fallback); else fallback();
+}
+
 // ----- Daily allowance reset countdown -----
 // YouTube resets the site's daily allowance at midnight US Pacific time.
 function msUntilReset() {
@@ -98,6 +111,7 @@ function examples(after, items, fill) {
 const VIEWS = ['check', 'compare', 'video', 'outliers', 'thumbnails', 'counter', 'calculator'];
 function route() {
   const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'check';
+  if (v === 'thumbnails') setTimeout(() => autoRivals(), 0);
   for (const x of VIEWS) $('view-' + x).hidden = x !== v;
   document.querySelectorAll('.tabs a, .tabbar a').forEach((a) => (a.getAttribute('href') === '#' + v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
   // On narrow screens, scroll the tab row so the current section's tab is visible.
@@ -357,15 +371,17 @@ $('video-form').addEventListener('submit', (ev) => {
           <li><span>Links in description</span><em>${v.description.links}</em></li>
           <li><span>Description length</span><em>${full(v.description.length)} characters</em></li>
         </ul>
-        ${v.tags.length ? `<h3 style="margin-top:14px">Tags</h3><div class="chips">${v.tags.map((t) => `<span class="chip">${esc(t)}</span>`).join('')}</div>
-          <div class="acts"><button type="button" class="copy" data-act="copytags">Copy tags</button></div>` : '<p class="muted">This video has no tags.</p>'}
-        ${v.description.hashtags.length ? `<h3 style="margin-top:14px">Hashtags</h3><div class="chips">${v.description.hashtags.map((t) => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}
       </div>
-      <div><h2>What viewers are saying</h2>
-        ${d.comments.disabled ? '<p class="muted">Comments are turned off or unavailable for this video.</p>' : `
-          ${d.comments.questions.length ? `<h3>Questions viewers ask (ideas for your next video)</h3>${d.comments.questions.map((c) => `<div class="quote">${esc(c.text)}<small>${full(c.likes)} likes${c.replies ? ` · ${c.replies} replies` : ''}</small></div>`).join('')}` : ''}
-          <h3 style="margin-top:14px">Top comments</h3>${d.comments.top.map((c) => `<div class="quote">${esc(c.text)}<small>${full(c.likes)} likes${c.replies ? ` · ${c.replies} replies` : ''}</small></div>`).join('') || '<p class="muted">No comments yet.</p>'}
-          <p class="muted">From the ${d.comments.sampled} most relevant comments.</p>`}
+      <div><h2>Copy from this video</h2>
+        <div class="copyrow"><h3>Title</h3><button type="button" class="copy" data-copy="title">Copy title</button></div>
+        <p class="copybox one">${esc(v.title)}</p>
+        <div class="copyrow"><h3>Tags (${v.tags.length})</h3>${v.tags.length ? '<button type="button" class="copy" data-copy="tags">Copy tags</button>' : ''}</div>
+        ${v.tags.length ? `<div class="chips">${v.tags.map((t) => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : '<p class="muted">This video has no tags.</p>'}
+        <div class="copyrow"><h3>Hashtags (${v.description.hashtags.length})</h3>${v.description.hashtags.length ? '<button type="button" class="copy" data-copy="hashtags">Copy hashtags</button>' : ''}</div>
+        ${v.description.hashtags.length ? `<div class="chips">${v.description.hashtags.map((t) => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : '<p class="muted">No hashtags in the description.</p>'}
+        <div class="copyrow"><h3>Description</h3>${v.description.text ? '<button type="button" class="copy" data-copy="description">Copy description</button>' : ''}</div>
+        ${v.description.text ? `<pre class="copybox">${esc(v.description.text)}</pre>` : '<p class="muted">This video has no description.</p>'}
+        <div class="acts"><button type="button" data-copy="all">Copy all of it</button></div>
       </div>
     </div>
     <div class="card"><h2>Ads on this video</h2>
@@ -386,9 +402,20 @@ $('video-out').addEventListener('click', (e) => {
   if (b.dataset.act === 'outliers') { setMode('video'); $('o-video').value = lastVideo.link; go('outliers'); $('o-form').requestSubmit(); }
   if (b.dataset.act === 'lab') { lab.rivals = [{ title: lastVideo.d.video.title, thumb: lastVideo.d.video.thumb, channel: lastVideo.d.channel.name, views: lastVideo.d.stats.views, published: lastVideo.d.video.published, duration: lastVideo.d.video.duration }, ...lab.rivals]; go('thumbnails'); drawPreviews(); }
   if (b.dataset.act === 'channel') { $('check-url').value = lastVideo.link; go('check'); $('check-form').requestSubmit(); }
-  if (b.dataset.act === 'copytags') {
-    navigator.clipboard.writeText(lastVideo.d.video.tags.join(', ')).then(() => { b.textContent = 'Copied'; }, () => { b.textContent = 'Copy failed: select the tags instead'; });
-  }
+});
+// Copy buttons on the Video tab: title, tags (comma separated, as YouTube Studio takes them), hashtags, description or all.
+$('video-out').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-copy]');
+  if (!b || !lastVideo) return;
+  const v = lastVideo.d.video;
+  const parts = {
+    title: v.title,
+    tags: v.tags.join(', '),
+    hashtags: v.description.hashtags.join(' '),
+    description: v.description.text,
+  };
+  parts.all = [`Title:\n${parts.title}`, parts.tags && `Tags:\n${parts.tags}`, parts.hashtags && `Hashtags:\n${parts.hashtags}`, parts.description && `Description:\n${parts.description}`].filter(Boolean).join('\n\n');
+  copyText(parts[b.dataset.copy] || '', b);
 });
 examples($('video-form'), [['Rick Astley', 'https://youtu.be/dQw4w9WgXcQ']], (v) => { $('video-url').value = v; $('video-form').requestSubmit(); });
 
@@ -455,7 +482,31 @@ $('o-out').addEventListener('click', (e) => {
 });
 
 // ---------- thumbnail lab ----------
-const lab = { variants: [{}, {}, {}], active: 0, theme: 'dark', avatar: '', rivals: [], pos: 0, highlight: true };
+const lab = { variants: [{}, {}, {}], active: 0, theme: 'dark', avatar: '', rivals: [], pos: 0, highlight: true, rivalsFrom: '' };
+
+// Real videos around yours: by default what's trending in the visitor's own country, so previews aren't blank.
+const REGIONS = ['US','GB','CA','AU','IN','BD','PK','DE','FR','ES','BR','MX','ID','PH','JP','KR'];
+function visitorRegion() {
+  for (const l of navigator.languages || [navigator.language]) { const r = (l.split('-')[1] || '').toUpperCase(); if (REGIONS.includes(r)) return r; }
+  return 'US';
+}
+let autoRivalsTried = false;
+async function autoRivals() {
+  if (autoRivalsTried || lab.rivals.length) return;
+  autoRivalsTried = true;
+  const region = visitorRegion();
+  $('fill-status').textContent = 'Loading real videos to put around yours…';
+  try {
+    const d = await api('/api/outliers', { mode: 'trending', region, format: 'long', min: '0' });
+    if (lab.rivals.length) return; // the visitor loaded their own pick meanwhile
+    lab.rivals = d.results.slice(0, 14).map((r) => ({ title: r.title, thumb: r.thumb, channel: r.channel.name, avatar: r.channel.avatar, views: r.views, published: r.published, duration: r.duration }));
+    lab.rivalsFrom = 'trending';
+    $('fill-status').textContent = `Showing videos trending in your country around yours. Paste a channel you compete with to use its videos instead.`;
+    drawPreviews();
+  } catch (e) {
+    $('fill-status').textContent = e.code === 'quota' ? `Couldn’t load real videos: ${e.message} It resets at ${resetText().at} your time.` : 'Couldn’t load real videos right now, so grey boxes are shown instead.';
+  }
+}
 const v = (k) => $(k).value;
 
 function drawSlots() {
@@ -511,6 +562,7 @@ $('fill-form').addEventListener('submit', async (ev) => {
   $('fill-status').textContent = 'Loading videos…';
   try {
     const d = await api('/api/channel', { url: link });
+    lab.rivalsFrom = 'channel';
     lab.rivals = d.videos.filter((x) => !x.isShort).slice(0, 12).map((x) => ({ title: x.title, thumb: x.thumb, channel: d.channel.name, avatar: d.channel.avatar, views: x.views, published: x.published, duration: x.duration }));
     $('fill-status').textContent = `Showing ${lab.rivals.length} real videos from ${d.channel.name} around yours.`;
     drawPreviews();

@@ -192,11 +192,11 @@ test('VPH for a video and the channel typical VPH', async () => {
   assert.ok(c.summary.recentVph > 0);
 });
 
-test('video comments: top and questions', async () => {
+test('video details include tags, hashtags and the full description', async () => {
   const r = await analyzeVideo('https://youtu.be/bbbbbbbbbbb', 'k', fakeYouTube());
-  assert.equal(r.comments.top[0].text, 'Great video');
-  assert.equal(r.comments.questions.length, 1);
   assert.deepEqual(r.video.tags, []);
+  assert.equal(typeof r.video.description.text, 'string');
+  assert.equal(r.comments, undefined);
 });
 
 test('live counts', async () => {
