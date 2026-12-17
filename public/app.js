@@ -685,6 +685,10 @@ $('video-out').addEventListener('click', (e) => {
 examples($('video-form'), [['Rick Astley', 'https://youtu.be/dQw4w9WgXcQ']], (v) => { $('video-url').value = v; $('video-form').requestSubmit(); });
 
 // ---------- outliers ----------
+// Outlier size tiers: the badge colour grows with the hit.
+const TIERS = [['low', 0, 'Normal: under 2×'], ['t2', 2, 'Good: 2× to 5×'], ['t5', 5, 'Big: 5× to 10×'], ['t10', 10, 'Huge: 10× to 50×'], ['t50', 50, 'Massive: 50× to 100×'], ['t100', 100, 'Viral: 100× or more']];
+const tierOf = (x) => [...TIERS].reverse().find((t) => x >= t[1])[0];
+const tierKey = () => `<div class="tier-key" aria-label="What the colours mean">${TIERS.slice(1).map(([c, , n]) => `<span><i class="score ${c}"></i>${esc(n)}</span>`).join('')}</div>`;
 let oMode = 'trending';
 let oResults = new Map();
 function setMode(m) {
@@ -719,7 +723,7 @@ $('o-form').addEventListener('submit', async (ev) => {
       <div class="oc">
         <a class="pic" href="https://www.youtube.com/watch?v=${esc(r.id)}" target="_blank" rel="noopener">
           ${img(r.thumb)}
-          ${r.score != null ? `<span class="score ${r.score < 2 ? 'low' : ''}">${r.score}×</span>` : ''}
+          ${r.score != null ? `<span class="score ${tierOf(r.score)}" title="${esc(TIERS.find((t) => t[0] === tierOf(r.score))[2])}">${r.score}×</span>` : ''}
           ${r.duration ? `<span class="dur">${clock(r.duration)}</span>` : ''}
         </a>
         <a class="t" href="https://www.youtube.com/watch?v=${esc(r.id)}" target="_blank" rel="noopener">${esc(r.title)}</a>
@@ -736,6 +740,7 @@ $('o-form').addEventListener('submit', async (ev) => {
       return `<div class="o-group" data-group="${key}">
         ${words.length ? `<div class="card"><h3>Words that keep showing up in these ${name.toLowerCase()}’ titles</h3><div class="chips">${words.map(([w, n]) => `<button type="button" class="chip" data-word="${esc(w)}">${esc(w)}<small>${n}</small></button>`).join('')}</div><p class="muted">Click a word to search outliers for it.</p></div>` : ''}
         <p class="muted">${list.length} ${list.length === 1 ? name.toLowerCase().replace(/s$/, '') : name.toLowerCase()}, biggest hits first. The number on each thumbnail is how many times more views it got than that channel’s average video.</p>
+        ${tierKey()}
         <div class="ogrid">${list.map(card).join('')}</div></div>`;
     };
     const first = groups[0]?.[0];
@@ -888,8 +893,9 @@ function titleWords(list, query) {
   const skip = new Set(String(query || '').toLowerCase().split(/\s+/));
   const count = new Map();
   for (const r of list) {
-    const seen = new Set(r.title.toLowerCase().replace(/#\S+/g, ' ').match(/[\p{L}\p{N}$']+/gu) || []);
-    for (const w of seen) if (w.length > 2 && !STOP.has(w) && !skip.has(w)) count.set(w, (count.get(w) || 0) + 1);
+    // keep $200 and 2026 together, and don’t split don’t into “don”
+    const seen = new Set(r.title.toLowerCase().replace(/#\S+/g, ' ').replace(/(\d),(\d)/g, '$1$2').replace(/’/g, "'").match(/[\p{L}\p{N}$']+/gu) || []);
+    for (const w of seen) if (w.length > 2 && !STOP.has(w) && !skip.has(w) && !/^\d{1,3}$/.test(w) && !/'/.test(w)) count.set(w, (count.get(w) || 0) + 1);
   }
   return [...count].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 16);
 }
