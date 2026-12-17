@@ -1,5 +1,6 @@
 // Keyword research: what people type into YouTube search, and how crowded a topic is.
-import { CheckError } from './checker.js';
+import { CheckError, parseInput } from './checker.js';
+import { resolveChannelId } from './yt.js';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const API = 'https://www.googleapis.com/youtube/v3/';
@@ -78,6 +79,8 @@ export async function keywordCompetition(raw, opts = {}, key, fetchFn = fetch) {
     views: Number(x.statistics.viewCount || 0),
     ageDays: Math.round((now - Date.parse(x.snippet.publishedAt)) / 86400000),
     thumb: (x.snippet.thumbnails?.medium || x.snippet.thumbnails?.default || {}).url || null,
+    tags: x.snippet.tags || [],
+    descLen: (x.snippet.description || '').length,
   }));
   const subs = top.map((t) => t.subscribers).filter((n) => n != null);
   const medSubs = median(subs);
@@ -96,10 +99,11 @@ export async function keywordCompetition(raw, opts = {}, key, fetchFn = fetch) {
     medium: 'A strong title and thumbnail can still get you in.',
     low: 'Small channels rank here, so new videos have a real chance.',
   }[level];
+  const seo = seoBenchmark(top, q);
   return {
-    ok: true, query: q, region, level, note,
+    ok: true, query: q, region, level, note, ...seo,
     medianSubscribers: medSubs, medianViews: medViews, smallChannels: small, recentVideos: recent, exactTitleMatches: titleHits,
-    results: Number(s.pageInfo?.totalResults || 0), top: top.slice(0, 10), checkedAt: new Date().toISOString(),
+    results: Number(s.pageInfo?.totalResults || 0), top: top.slice(0, 10).map(({ tags, ...t }) => t), checkedAt: new Date().toISOString(),
   };
 }
 
@@ -123,4 +127,79 @@ export async function keywordPopularity(raw, opts = {}, fetchFn = fetch) {
   }
   const level = popularity >= 60 ? 'high' : popularity >= 30 ? 'medium' : popularity > 0 ? 'low' : 'rare';
   return { ok: true, query: q, popularity: Math.max(0, Math.min(100, popularity)), level, typed, rank };
+}
+
+// What the top-ranking videos for a keyword have in common: their most-used tags and typical setup.
+function seoBenchmark(top, q) {
+  const count = new Map();
+  top.forEach((t) => new Set(t.tags.map((x) => x.toLowerCase().trim())).forEach((x) => x && count.set(x, (count.get(x) || 0) + 1)));
+  const tags = [...count].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 30).map(([tag, n]) => ({ tag, n }));
+  const med = (a) => median(a.filter((x) => x != null));
+  const ql = q.toLowerCase();
+  return {
+    topTags: tags,
+    benchmark: {
+      titleLength: med(top.map((t) => [...t.title].length)),
+      tagCount: med(top.map((t) => t.tags.length)),
+      descLength: med(top.map((t) => t.descLen)),
+      keywordInTitle: top.filter((t) => t.title.toLowerCase().includes(ql)).length,
+      of: top.length,
+    },
+  };
+}
+
+// Where a video (or any video from a channel) ranks in YouTube search for a keyword, top 50.
+export async function rankTracker(rawQ, rawTarget, opts = {}, key, fetchFn = fetch) {
+  const q = clean(rawQ);
+  if (q.length < 2) throw new CheckError('Type the keyword to check.');
+  const target = parseInput(rawTarget);
+  const region = /^[A-Z]{2}$/.test(opts.region || '') ? opts.region : 'US';
+  const channelId = target.kind === 'video' ? null : await resolveChannelId(target, key, fetchFn);
+  const s = await api('search', { part: 'snippet', type: 'video', q, maxResults: 50, regionCode: region, order: 'relevance' }, key, fetchFn);
+  const items = (s.items || []).map((it, i) => ({ pos: i + 1, id: it.id?.videoId, title: it.snippet.title, channel: it.snippet.channelTitle, channelId: it.snippet.channelId, thumb: (it.snippet.thumbnails?.medium || {}).url || null }));
+  const mine = items.filter((it) => (target.kind === 'video' ? it.id === target.id : it.channelId === channelId));
+  // SEO gap: compare the video with the top 10 for this keyword.
+  let gap = null;
+  const ids = [...new Set([...items.slice(0, 10).map((x) => x.id), target.kind === 'video' ? target.id : mine[0]?.id].filter(Boolean))];
+  if (ids.length) {
+    const v = await api('videos', { part: 'snippet', id: ids.join(',') }, key, fetchFn);
+    const byId = Object.fromEntries((v.items || []).map((x) => [x.id, x.snippet]));
+    const myId = target.kind === 'video' ? target.id : mine[0]?.id;
+    const my = byId[myId];
+    const top = items.slice(0, 10).map((x) => byId[x.id]).filter(Boolean).map((sn) => ({ title: sn.title, tags: sn.tags || [], descLen: (sn.description || '').length }));
+    const bench = seoBenchmark(top, q);
+    if (my) {
+      const myTags = new Set((my.tags || []).map((x) => x.toLowerCase().trim()));
+      const ql = q.toLowerCase();
+      gap = {
+        title: my.title,
+        keywordInTitle: my.title.toLowerCase().includes(ql),
+        keywordInDescription: (my.description || '').toLowerCase().slice(0, 200).includes(ql),
+        keywordAsTag: myTags.has(ql),
+        tagCount: myTags.size,
+        descLength: (my.description || '').length,
+        missingTags: bench.topTags.filter((t) => !myTags.has(t.tag)).slice(0, 15),
+        benchmark: bench.benchmark,
+      };
+    } else gap = { benchmark: bench.benchmark, missingTags: bench.topTags.slice(0, 15) };
+  }
+  return { ok: true, query: q, region, kind: target.kind, position: mine[0]?.pos ?? null, positions: mine.map((m) => m.pos), top: items.slice(0, 10), gap, checkedAt: new Date().toISOString() };
+}
+
+// The biggest channels for a topic.
+export async function topChannels(rawQ, opts = {}, key, fetchFn = fetch) {
+  const q = clean(rawQ);
+  if (q.length < 2) throw new CheckError('Type a topic, for example “budget camera”.');
+  const region = /^[A-Z]{2}$/.test(opts.region || '') ? opts.region : 'US';
+  const s = await api('search', { part: 'id', type: 'channel', q, maxResults: 25, regionCode: region }, key, fetchFn);
+  const ids = (s.items || []).map((i) => i.id?.channelId).filter(Boolean);
+  if (!ids.length) return { ok: true, query: q, channels: [] };
+  const c = await api('channels', { part: 'snippet,statistics', id: ids.join(',') }, key, fetchFn);
+  const now = Date.now();
+  const channels = (c.items || []).map((x) => {
+    const subs = x.statistics.hiddenSubscriberCount ? null : Number(x.statistics.subscriberCount);
+    const views = Number(x.statistics.viewCount || 0), vids = Number(x.statistics.videoCount || 0);
+    return { id: x.id, name: x.snippet.title, handle: x.snippet.customUrl || null, avatar: (x.snippet.thumbnails?.default || {}).url || null, subscribers: subs, views, videos: vids, avgViews: vids ? Math.round(views / vids) : null, years: Math.round(((now - Date.parse(x.snippet.publishedAt)) / 3.156e10) * 10) / 10 };
+  }).sort((a, b) => (b.subscribers ?? -1) - (a.subscribers ?? -1));
+  return { ok: true, query: q, region, channels, checkedAt: new Date().toISOString() };
 }

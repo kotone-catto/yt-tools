@@ -276,3 +276,24 @@ test('keyword popularity from how early YouTube suggests it', async () => {
   assert.ok(early.popularity > late.popularity, `${early.popularity} > ${late.popularity}`);
   assert.equal(never.popularity, 0); assert.equal(never.level, 'rare');
 });
+
+test('rank tracker finds a video and lists tags it is missing', async () => {
+  const { rankTracker } = await import('../src/keywords.js');
+  const f = async (url) => { const u = new URL(url); const p = u.pathname.split('/').pop(); const ok = (b) => ({ ok: true, json: async () => b });
+    if (p === 'search') return ok({ items: Array.from({ length: 20 }, (_, i) => ({ id: { videoId: ('vid' + i).padEnd(11, 'x') }, snippet: { title: 'Budget camera ' + i, channelTitle: 'C', channelId: 'UC' + i, thumbnails: {} } })) });
+    if (p === 'videos') return ok({ items: u.searchParams.get('id').split(',').map((id) => ({ id, snippet: { title: 'Budget camera review', description: 'budget camera stuff', tags: id === 'vid7xxxxxxx' ? ['cam'] : ['budget camera', 'camera review', 'cheap camera'] } })) });
+    throw new Error(url); };
+  const r = await rankTracker('budget camera', 'https://youtu.be/vid7xxxxxxx', {}, 'k', f);
+  assert.equal(r.position, 8);
+  assert.equal(r.gap.keywordAsTag, false);
+  assert.ok(r.gap.missingTags.some((t) => t.tag === 'budget camera'));
+});
+
+test('top channels are sorted by subscribers', async () => {
+  const { topChannels } = await import('../src/keywords.js');
+  const f = async (url) => { const p = new URL(url).pathname.split('/').pop(); const ok = (b) => ({ ok: true, json: async () => b });
+    if (p === 'search') return ok({ items: [{ id: { channelId: 'a' } }, { id: { channelId: 'b' } }] });
+    return ok({ items: [{ id: 'a', snippet: { title: 'A', publishedAt: '2020-01-01T00:00:00Z', thumbnails: {} }, statistics: { subscriberCount: '100', viewCount: '1000', videoCount: '10' } }, { id: 'b', snippet: { title: 'B', publishedAt: '2020-01-01T00:00:00Z', thumbnails: {} }, statistics: { subscriberCount: '900', viewCount: '9000', videoCount: '10' } }] }); };
+  const r = await topChannels('camera', {}, 'k', f);
+  assert.equal(r.channels[0].name, 'B'); assert.equal(r.channels[0].avgViews, 900);
+});

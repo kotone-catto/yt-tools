@@ -1,9 +1,9 @@
 import { CheckError, parseInput } from './checker.js';
 import { analyzeChannel, analyzeVideo, findOutliers, channelCounts, videoCounts } from './yt.js';
-import { suggestKeywords, keywordCompetition, keywordPopularity } from './keywords.js';
+import { suggestKeywords, keywordCompetition, keywordPopularity, rankTracker, topChannels } from './keywords.js';
 
 // Bump when results change shape, so cached answers from an older version aren't reused.
-const CACHE_VERSION = 'v10';
+const CACHE_VERSION = 'v11';
 const CACHE_SECONDS = 60 * 60;
 const VIDEO_CACHE_SECONDS = 10 * 60; // videos change fast: reuse for 10 minutes only // reuse a result for 1 hour, so numbers stay fresh but YouTube is asked less
 
@@ -21,6 +21,8 @@ const ROUTES = {
   '/api/likes': true,
   '/api/suggest': true,
   '/api/kwpop': true,
+  '/api/rank': true,
+  '/api/topchannels': true,
   '/api/img': true,
   '/api/competition': true,
 };
@@ -97,6 +99,14 @@ export async function handle(request, env = {}) {
       return json(await cachedKey(`/api/kwpop/${o.gl}/${o.hl}/${(o.q || '').toLowerCase()}`, () => keywordPopularity(o.q, o), 6 * 3600));
     }
     if (url.pathname === '/api/img') return imageRelay(url.searchParams.get('u'));
+    if (url.pathname === '/api/rank') {
+      const o = Object.fromEntries(url.searchParams);
+      return json(await cachedKey(`/api/rank/${o.region}/${(o.q || '').toLowerCase()}/${o.target}`, () => rankTracker(o.q, o.target, o, env.YT_API_KEY), 3 * 3600));
+    }
+    if (url.pathname === '/api/topchannels') {
+      const o = Object.fromEntries(url.searchParams);
+      return json(await cachedKey(`/api/topchannels/${o.region}/${(o.q || '').toLowerCase()}`, () => topChannels(o.q, o, env.YT_API_KEY), 6 * 3600));
+    }
     if (url.pathname === '/api/competition') {
       const o = Object.fromEntries(url.searchParams);
       return json(await cachedKey(`/api/competition/${o.region}/${(o.q || '').toLowerCase()}`, () => keywordCompetition(o.q, o, env.YT_API_KEY), 6 * 3600));

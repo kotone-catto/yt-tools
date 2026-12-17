@@ -564,3 +564,22 @@ ul.ev em{text-align:right;max-width:100%}
 /* header: two rows everywhere (logo + switches, then every tab), tabs wrap instead of scrolling so none are hidden */
 .top .wrap{grid-template-areas:'brand mode' 'tabs tabs'!important;grid-template-columns:minmax(0,1fr) auto!important;gap:6px 12px!important}
 .top .tabs{flex-wrap:wrap;overflow:visible;row-gap:2px}
+
+/* rank tracker, top channels, top-video setup */
+.rank-big{font-size:clamp(56px,10vw,84px);font-weight:700;letter-spacing:-.05em;line-height:1;text-align:center;color:var(--accent);margin:8px 0}
+ol.ranklist{margin:0;padding-left:26px;display:grid;gap:6px}ol.ranklist li{padding:4px 6px;border-radius:10px;overflow-wrap:anywhere}
+ol.ranklist li a{text-decoration:none;font-weight:600;font-size:14.5px;display:block}ol.ranklist li small{color:var(--mute);font-size:12.5px}
+ol.ranklist li.me{background:var(--accent-soft)}
+.bench{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+.chip small{color:var(--mute);margin-left:6px;font-size:11.5px}
+ol.toplist{list-style:none;margin:0;padding:0}
+ol.toplist li{display:grid;grid-template-columns:28px 40px minmax(0,1fr) auto auto;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+ol.toplist li:first-child{border-top:0}
+ol.toplist .n{font-weight:700;color:var(--mute);text-align:right}
+ol.toplist img,ol.toplist .av-blank{width:40px;height:40px;border-radius:50%;background:var(--card);display:block}
+.tl-name a{font-weight:600;text-decoration:none;overflow-wrap:anywhere}.tl-name small{display:block;color:var(--mute);font-size:12.5px;overflow-wrap:anywhere}
+.tl-stats{display:flex;gap:14px;font-size:13px;color:var(--mute);flex-wrap:wrap}.tl-stats b{color:var(--ink)}
+@media(max-width:700px){ol.toplist li{grid-template-columns:24px 36px minmax(0,1fr)}.tl-stats{grid-column:3}ol.toplist .chip{grid-column:3;justify-self:start}}
+@media(max-width:560px){#cmp-tabs{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))}#kw-tabs{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
+.chip small{flex:none;white-space:nowrap}
+@media(max-width:700px){.top .wrap{grid-template-areas:'brand' 'mode'!important;grid-template-columns:minmax(0,1fr)!important}}

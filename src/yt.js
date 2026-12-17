@@ -71,7 +71,7 @@ const bestThumb = (t = {}) => (t.maxres || t.standard || t.high || t.medium || t
 
 // ---- Resolving a pasted link to a channel ID --------------------------------
 
-async function resolveChannelId(input, key, fetchFn) {
+export async function resolveChannelId(input, key, fetchFn) {
   if (input.kind === 'video') {
     const d = await api('videos', { part: 'snippet', id: input.id }, key, fetchFn);
     const v = d.items?.[0];
@@ -119,6 +119,7 @@ async function recentVideos(channelId, uploads, key, fetchFn) {
       isShort: shortSet ? shortSet.has(v.id) : dur > 0 && dur <= 180,
       isLive: !!v.liveStreamingDetails,
       licensed: !!v.contentDetails.licensedContent,
+      seo: { descLen: (v.snippet.description || '').length, tags: (v.snippet.tags || []).length, hashtags: ((v.snippet.description || '').match(/#[\p{L}\p{N}_]+/gu) || []).length, chapters: ((v.snippet.description || '').match(/^\s*\(?\d{1,2}:\d{2}(?::\d{2})?\)?\s/gm) || []).length >= 3 },
       views,
       likes: num(v.statistics.likeCount),
       comments: num(v.statistics.commentCount),

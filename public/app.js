@@ -125,6 +125,30 @@ let a11yFocus = false;
 addEventListener('hashchange', () => { a11yFocus = true; route(); scrollTo(0, 0); });
 const go = (view) => { location.hash = view; };
 
+// ---------- channel audit: SEO and upload habits of recent uploads ----------
+function channelAudit(d) {
+  const vids = d.videos.filter((v) => v.seo); if (vids.length < 3) return '';
+  const pct = (f) => Math.round((vids.filter(f).length / vids.length) * 100);
+  const longs = vids.filter((v) => !v.isShort && v.duration >= 480);
+  const ups = d.summary.uploadsPerWeek || 0;
+  const lr = median(vids.map((v) => (v.likes != null && v.views ? (v.likes / v.views) * 100 : null)));
+  const parts = [
+    { name: 'Descriptions', s: pct((v) => v.seo.descLen >= 250), tip: 'Write at least 250 characters on every upload; many recent ones are thin.' },
+    { name: 'Tags', s: pct((v) => v.seo.tags >= 5), tip: 'Add 5 or more relevant tags, starting with the main keyword.' },
+    { name: 'Hashtags', s: pct((v) => v.seo.hashtags >= 1 && v.seo.hashtags <= 5), tip: 'Use 1 to 5 hashtags in each description.' },
+    longs.length ? { name: 'Chapters', s: Math.round((longs.filter((v) => v.seo.chapters).length / longs.length) * 100), tip: 'Add chapters to videos over 8 minutes; they show in search.' } : null,
+    { name: 'Titles', s: Math.round(vids.reduce((a, v) => a + titleScore(v.title).total, 0) / vids.length), tip: 'Titles can be sharper: 30–60 characters, a number or strong word, keyword up front.' },
+    { name: 'Upload rhythm', s: ups >= 1 ? 100 : ups >= 0.5 ? 75 : ups >= 0.25 ? 50 : 25, tip: 'Upload more regularly; at least one video a week keeps a channel growing.' },
+    lr != null ? { name: 'Engagement', s: Math.round(Math.min(100, (lr / 4) * 100)), tip: 'Like rate is low: ask a question, reply to comments, give a reason to like.' } : null,
+  ].filter(Boolean);
+  const total = Math.round(parts.reduce((a, p) => a + p.s, 0) / parts.length);
+  const grade = total >= 80 ? 'Excellent' : total >= 65 ? 'Good' : total >= 50 ? 'Average' : 'Needs work';
+  const tips = parts.filter((p) => p.s < 70).sort((a, b) => a.s - b.s).slice(0, 3);
+  return `<div class="card analytics"><div class="an-head"><h2>Channel audit</h2><span class="muted">SEO and habits across the last ${vids.length} uploads</span></div>
+    <div class="vscore"><div class="score-ring" style="--p:${total}"><b>${total}</b><span>${grade}</span></div><div>${hbars(parts.map((p) => ({ name: p.name, value: p.s })), (n) => String(n))}</div></div>
+    ${tips.length ? `<h3>What would help most</h3>${tips.map((p) => `<p class="note"><b>${esc(p.name)}:</b> ${esc(p.tip)}</p>`).join('')}` : '<p class="note">Strong setup across recent uploads.</p>'}</div>`;
+}
+
 // ---------- analytics (compact: one chart, a switch on top) ----------
 const median = (a) => { const s = a.filter((x) => x != null).sort((x, y) => x - y); const h = s.length >> 1; return s.length ? (s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2) : null; };
 const METRICS = {
@@ -327,6 +351,7 @@ function channelHtml(d) {
         ${d.adChecks?.length ? `<h3 style="margin-top:14px">Ads on the recent videos we checked</h3>${d.adChecks.map((a) => { const v = d.videos.find((x) => x.id === a.id); return `<div class="quote">${esc(v ? v.title : a.id)}<small>${esc(a.error ? 'couldn’t check this time' : adText(a))}</small></div>`; }).join('')}` : ''}
         ${mon.notes.map((n) => `<p class="note">${esc(n)}</p>`).join('')}</div>
     </div>
+    ${channelAudit(d)}
     ${channelAnalytics(d)}
     <details><summary>Best days and times to upload, from this channel’s results</summary>${timing(d)}</details>
     <details><summary>Latest ${Math.min(12, d.videos.length)} uploads and how each did</summary><div class="vids">${vids || '<p class="muted">No public uploads.</p>'}</div>
@@ -564,6 +589,7 @@ function setMode(m) {
   $('o-video').hidden = m !== 'video';
   $('o-q').placeholder = m === 'video' ? 'Search words (optional: filled from the video’s title)' : 'Topic, for example budget cameras';
   $('o-period').disabled = m === 'trending';
+  $('o-cat-wrap').hidden = m !== 'trending';
   if (m === 'trending') $('o-q').value = '';
 }
 $('o-modes').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setMode(b.dataset.mode); });
@@ -571,6 +597,7 @@ $('o-form').addEventListener('submit', (ev) => {
   ev.preventDefault();
   const params = { mode: oMode, period: $('o-period').value, format: $('o-format').value, region: $('o-region').value, min: $('o-min').value };
   if (oMode !== 'trending') params.q = $('o-q').value.trim();
+  if (oMode === 'trending' && $('o-cat').value) params.category = $('o-cat').value;
   if (oMode === 'video') {
     params.video = $('o-video').value.trim();
     if (!params.video) return $('o-video').focus();
@@ -744,7 +771,8 @@ $('kw-out').addEventListener('click', async (e) => {
     const LV = { low: 'Easy to rank', medium: 'Some competition', high: 'Crowded' };
     box.innerHTML = `<div class="comp"><span class="pill comp-${d.level}">${LV[d.level]}</span> <span>${esc(d.note)}</span>
       <div class="minis"><div><b>${compact(d.medianSubscribers)}</b><span>usual subscribers of top channels</span></div><div><b>${d.smallChannels ?? 0} of ${d.top.length}</b><span>top videos from channels under 10K</span></div><div><b>${compact(d.medianViews)}</b><span>usual views of top videos</span></div><div><b>${d.recentVideos ?? 0}</b><span>top videos from the last 6 months</span></div></div>
-      <div class="comp-thumbs">${d.top.slice(0, 5).map((t) => `<a href="https://www.youtube.com/watch?v=${esc(t.id)}" target="_blank" rel="noopener" title="${esc(t.title)} · ${esc(t.channel)}">${img(t.thumb)}</a>`).join('')}</div></div>`;
+      <div class="comp-thumbs">${d.top.slice(0, 5).map((t) => `<a href="https://www.youtube.com/watch?v=${esc(t.id)}" target="_blank" rel="noopener" title="${esc(t.title)} · ${esc(t.channel)}">${img(t.thumb)}</a>`).join('')}</div>
+      ${seoBenchHtml(d)}</div>`;
   } catch (err) { box.innerHTML = err.code === 'quota' ? quotaHtml() : `<div class="err">${esc(err.message)}</div>`; startResetTimers(); }
 });
 examples($('kw-form'), [['budget camera', 'budget camera'], ['meal prep', 'meal prep'], ['minecraft build', 'minecraft build']], (v) => { $('kw-q').value = v; $('kw-form').requestSubmit(); });
@@ -752,7 +780,7 @@ examples($('kw-form'), [['budget camera', 'budget camera'], ['meal prep', 'meal 
 $('kw-tabs').addEventListener('click', (e) => {
   const b = e.target.closest('[data-kwmode]'); if (!b) return;
   document.querySelectorAll('#kw-tabs [data-kwmode]').forEach((x) => x.classList.toggle('on', x === b));
-  for (const m of ['explore', 'compare', 'titles']) $('kw-' + m).hidden = m !== b.dataset.kwmode;
+  for (const m of ['explore', 'compare', 'titles', 'rank']) $('kw-' + m).hidden = m !== b.dataset.kwmode;
 });
 // Compare keywords: popularity (how early YouTube suggests it) × how open the competition is = opportunity.
 $('kwc-form').addEventListener('submit', (ev) => {
@@ -798,6 +826,74 @@ function titlesCompare() {
     <p class="muted">Scored on what’s known to help titles get clicked. It can’t predict real results; YouTube Studio’s Test &amp; Compare can.</p>`;
 }
 for (const id of ['tc-kw', 'tc-1', 'tc-2', 'tc-3', 'tc-4']) $(id).addEventListener('input', titlesCompare);
+
+// What the top-ranking videos for a keyword do: shared tags (copyable) and their typical setup.
+function seoBenchHtml(d) {
+  const b = d.benchmark; if (!b) return '';
+  const tags = d.topTags || [];
+  return `<div class="bench"><h3>How the top videos are set up</h3>
+    <div class="minis"><div><b>${b.keywordInTitle} of ${b.of}</b><span>use the keyword in the title</span></div><div><b>${b.titleLength ?? '—'}</b><span>characters in a typical title</span></div><div><b>${b.tagCount ?? '—'}</b><span>tags, typically</span></div><div><b>${b.descLength != null ? full(Math.round(b.descLength)) : '—'}</b><span>characters of description</span></div></div>
+    ${tags.length ? `<div class="copyrow"><h3>Tags they share</h3><button type="button" class="copy" data-copytags="${esc(tags.map((t) => t.tag).join(', '))}">Copy these tags</button></div>
+      <div class="chips">${tags.map((t) => `<span class="chip">${esc(t.tag)}<small>${t.n}</small></span>`).join('')}</div>` : '<p class="muted">The top videos don’t share tags for this keyword.</p>'}</div>`;
+}
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-copytags]'); if (b) copyText(b.dataset.copytags, b); });
+
+// Rank tracker: where a video or channel shows up in YouTube search, and the SEO gap to the top 10.
+$('rk-form').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const q = $('rk-q').value.trim(), target = $('rk-target').value.trim();
+  if (!q) return $('rk-q').focus(); if (!target) return $('rk-target').focus();
+  busy($('rk-form'), $('rk-out'), 'Searching YouTube for that keyword…', async () => {
+    const d = await api('/api/rank', { q, target, region: visitorRegion() });
+    const g = d.gap, b = g?.benchmark;
+    const pos = d.position;
+    const checks = g && g.title ? [
+      check(g.keywordInTitle, 'Keyword is in your title', `${b ? `${b.keywordInTitle} of ${b.of} top videos have it.` : ''} Put the exact phrase in your title.`),
+      check(g.keywordInDescription, 'Keyword is in the first lines of your description', 'Mention it in the first two lines.'),
+      check(g.keywordAsTag, 'Keyword is one of your tags', 'Add the exact keyword as your first tag.'),
+      check(!b?.tagCount || g.tagCount >= Math.min(b.tagCount, 8), `You use ${g.tagCount} tags`, `Top videos typically use ${b?.tagCount ?? 'about 10'}.`),
+      check(!b?.descLength || g.descLength >= b.descLength * 0.6, `Your description is ${full(g.descLength)} characters`, `Top videos typically write about ${full(Math.round(b?.descLength || 0))}.`),
+    ] : [];
+    $('rk-out').innerHTML = `
+      <div class="cmp-cards">
+        <div class="card kwc"><h3>${esc(d.query)}</h3>
+          <div class="rank-big">${pos ? `#${pos}` : '—'}</div>
+          <p class="muted" style="text-align:center">${pos ? `in YouTube search${d.positions.length > 1 ? ` (and ${d.positions.slice(1).map((x) => '#' + x).join(', ')})` : ''}` : `${d.kind === 'video' ? 'This video isn’t' : 'No video from this channel is'} in the top 50 for this keyword yet.`}</p>
+          <p class="muted" style="text-align:center">Search results differ by country and viewer; this is a fresh, signed-out search in ${esc(d.region)}.</p></div>
+        <div class="card kwc"><h3>Top 10 for this keyword</h3><ol class="ranklist">${d.top.map((t) => `<li class="${d.positions.includes(t.pos) ? 'me' : ''}"><a href="https://www.youtube.com/watch?v=${esc(t.id)}" target="_blank" rel="noopener">${esc(t.title)}</a><small>${esc(t.channel)}</small></li>`).join('')}</ol></div>
+      </div>
+      ${g ? `<div class="card" style="margin-top:14px"><h2>SEO gap${g.title ? '' : ' (we couldn’t find your video, so here’s what the top 10 do)'}</h2>
+        ${checks.length ? `<ul class="checks">${checks.map((x) => `<li class="${x.ok ? 'ok' : 'no'}"><span>${x.ok ? '✓' : '!'}</span><div><b>${esc(x.text)}</b>${x.ok ? '' : `<small>${esc(x.tip)}</small>`}</div></li>`).join('')}</ul>` : ''}
+        ${g.missingTags?.length ? `<div class="copyrow"><h3>Tags the top videos share that you don’t use</h3><button type="button" class="copy" data-copytags="${esc(g.missingTags.map((t) => t.tag).join(', '))}">Copy these tags</button></div><div class="chips">${g.missingTags.map((t) => `<span class="chip">${esc(t.tag)}<small>${t.n}</small></span>`).join('')}</div>` : '<p class="muted">You already use the tags the top videos share.</p>'}
+      </div>` : ''}`;
+  });
+});
+
+// Compare tab: side by side, or the biggest channels in a niche.
+$('cmp-tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-cmpmode]'); if (!b) return;
+  document.querySelectorAll('#cmp-tabs [data-cmpmode]').forEach((x) => x.classList.toggle('on', x === b));
+  $('cmp-side').hidden = b.dataset.cmpmode !== 'side'; $('cmp-top').hidden = b.dataset.cmpmode !== 'top';
+});
+$('top-form').addEventListener('submit', (ev) => {
+  ev.preventDefault(); const q = $('top-q').value.trim(); if (!q) return $('top-q').focus();
+  busy($('top-form'), $('top-out'), 'Finding channels…', async () => {
+    const d = await api('/api/topchannels', { q, region: visitorRegion() });
+    if (!d.channels.length) { $('top-out').innerHTML = '<p class="note">No channels found. Try broader words.</p>'; return; }
+    $('top-out').innerHTML = `<div class="card" style="margin-top:16px"><ol class="toplist">${d.channels.map((c, i) => `
+      <li><span class="n">${i + 1}</span>${safeUrl(c.avatar) ? `<img src="${esc(c.avatar)}" alt="" referrerpolicy="no-referrer">` : '<span class="av-blank"></span>'}
+        <div class="tl-name"><a href="https://www.youtube.com/channel/${esc(c.id)}" target="_blank" rel="noopener">${esc(c.name)}</a><small>${esc(c.handle || '')}${c.years ? ` · ${c.years} yrs` : ''}</small></div>
+        <div class="tl-stats"><span><b>${c.subscribers != null ? compact(c.subscribers) : 'hidden'}</b> subs</span><span><b>${compact(c.avgViews)}</b> views a video</span><span><b>${full(c.videos)}</b> videos</span></div>
+        <button type="button" class="chip" data-addcmp="${esc(c.id)}">Compare</button></li>`).join('')}</ol>
+      <p class="muted">YouTube’s channel search for “${esc(d.query)}”, sorted by subscribers. Tap Compare to add a channel to Side by side.</p></div>`;
+  });
+});
+$('top-out').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-addcmp]'); if (!b) return;
+  const free = [1, 2, 3, 4].map((i) => $('cmp-' + i)).find((x) => !x.value.trim());
+  if (free) free.value = 'https://www.youtube.com/channel/' + b.dataset.addcmp;
+  b.textContent = free ? 'Added' : 'Side by side is full';
+});
 
 // ---------- upload kit ----------
 $('kit-tabs').addEventListener('click', (e) => {

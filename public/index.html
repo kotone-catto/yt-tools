@@ -52,7 +52,12 @@
 
 <section id="view-compare" class="view" hidden>
   <h1>Compare channels</h1>
-  <p class="lede">Put up to four channels side by side to see who’s bigger, whose videos do better, who uploads more and who likely earns more. Paste a channel or any of its videos.</p>
+  <p class="lede">Put up to four channels side by side, or find the biggest channels in any niche.</p>
+  <div class="seg kit-tabs" role="group" aria-label="Compare tools" id="cmp-tabs">
+    <button type="button" data-cmpmode="side" class="on">Side by side</button>
+    <button type="button" data-cmpmode="top">Top channels in a niche</button>
+  </div>
+  <div id="cmp-side">
   <form id="compare-form" class="grid-in">
     <input id="cmp-1" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Channel 1" aria-label="Channel 1">
     <input id="cmp-2" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Channel 2" aria-label="Channel 2">
@@ -61,6 +66,14 @@
     <button type="submit">Compare</button>
   </form>
   <div id="compare-out" aria-live="polite"></div>
+  </div>
+  <div id="cmp-top" hidden>
+    <form class="ask" id="top-form">
+      <input id="top-q" type="text" autocomplete="off" placeholder="A niche, e.g. budget camera reviews" aria-label="Niche">
+      <button type="submit">Find channels</button>
+    </form>
+    <div id="top-out" aria-live="polite"></div>
+  </div>
 </section>
 
 <section id="view-video" class="view" hidden>
@@ -88,6 +101,7 @@
     </div>
     <div class="filters">
       <label>Uploaded<select id="o-period"><option value="7d">Last 7 days</option><option value="30d" selected>Last 30 days</option><option value="90d">Last 90 days</option><option value="1y">Last year</option><option value="any">Any time</option></select></label>
+      <label id="o-cat-wrap">Category<select id="o-cat"><option value="">All</option><option value="20">Gaming</option><option value="10">Music</option><option value="24">Entertainment</option><option value="17">Sports</option><option value="27">Education</option><option value="28">Science &amp; tech</option><option value="26">How-to &amp; style</option><option value="23">Comedy</option><option value="22">People &amp; blogs</option><option value="1">Film &amp; animation</option><option value="2">Cars</option><option value="15">Pets &amp; animals</option><option value="25">News</option></select></label>
       <label>Format<select id="o-format"><option value="any">All</option><option value="long">Long videos</option><option value="short">Shorts</option></select></label>
       <label>Country<select id="o-region"><option>US</option><option>GB</option><option>CA</option><option>AU</option><option>IN</option><option>BD</option><option>PK</option><option>DE</option><option>FR</option><option>ES</option><option>BR</option><option>MX</option><option>ID</option><option>PH</option><option>JP</option><option>KR</option></select></label>
       <label>Show at least<select id="o-min"><option value="0">Any score</option><option value="2" selected>2× average</option><option value="5">5× average</option><option value="10">10× average</option></select></label>
@@ -104,6 +118,7 @@
     <button type="button" data-kwmode="explore" class="on">Explore</button>
     <button type="button" data-kwmode="compare">Compare keywords</button>
     <button type="button" data-kwmode="titles">Compare titles</button>
+    <button type="button" data-kwmode="rank">Rank tracker</button>
   </div>
   <div id="kw-explore">
   <form class="ask" id="kw-form">
@@ -122,6 +137,16 @@
       <button type="submit">Compare</button>
     </form>
     <div id="kwc-out" aria-live="polite"></div>
+  </div>
+
+  <div id="kw-rank" hidden>
+    <form id="rk-form" class="grid-in">
+      <input id="rk-q" type="text" autocomplete="off" placeholder="Keyword, e.g. budget camera" aria-label="Keyword">
+      <input id="rk-target" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Your video or channel link" aria-label="Your video or channel link">
+      <button type="submit">Check ranking</button>
+    </form>
+    <p class="hint" style="margin-top:8px">Shows where you rank in YouTube search (top 50) and what the videos above you do differently.</p>
+    <div id="rk-out" aria-live="polite"></div>
   </div>
 
   <div id="kw-titles" hidden>
