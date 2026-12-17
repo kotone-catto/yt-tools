@@ -241,3 +241,26 @@ test('video-level verdicts', async () => {
   assert.equal(nm.verdict, 'not_monetized'); assert.match(nm.notes[0], /YouTube keeps/);
   assert.equal(videoMonetization({ ...base, isShort: true, ads: null, channel: ch('monetized') }).verdict, 'monetized');
 });
+
+test('keyword suggestions are merged and ranked', async () => {
+  const { suggestKeywords } = await import('../src/keywords.js');
+  const f = async (url) => { const q = new URL(url).searchParams.get('q');
+    const list = q === 'budget camera' ? ['budget camera', 'budget camera for youtube', 'budget camera 4k'] : [q + ' a', 'budget camera for youtube'];
+    return { ok: true, text: async () => JSON.stringify([q, list]) }; };
+  const r = await suggestKeywords('Budget  Camera', {}, f);
+  assert.equal(r.keywords[0].keyword, 'budget camera for youtube');
+  assert.equal(r.keywords[0].level, 'high');
+  assert.ok(!r.keywords.some((k) => k.keyword === 'budget camera'));
+  await assert.rejects(suggestKeywords('a', {}, f), /Type a topic/);
+});
+
+test('keyword competition levels', async () => {
+  const { keywordCompetition } = await import('../src/keywords.js');
+  const mk = (subs) => async (url) => { const p = new URL(url).pathname.split('/').pop();
+    const ok = (b) => ({ ok: true, json: async () => b });
+    if (p === 'search') return ok({ pageInfo: { totalResults: 5000 }, items: Array.from({ length: 10 }, (_, i) => ({ id: { videoId: 'v' + i } })) });
+    if (p === 'videos') return ok({ items: Array.from({ length: 10 }, (_, i) => ({ id: 'v' + i, snippet: { title: 'Budget camera ' + i, channelId: 'c' + i, channelTitle: 'C', publishedAt: new Date().toISOString(), thumbnails: {} }, statistics: { viewCount: '1000' } })) });
+    return ok({ items: Array.from({ length: 10 }, (_, i) => ({ id: 'c' + i, statistics: { subscriberCount: String(subs) } })) }); };
+  assert.equal((await keywordCompetition('budget camera', {}, 'k', mk(5e6))).level, 'high');
+  assert.equal((await keywordCompetition('budget camera', {}, 'k', mk(2000))).level, 'low');
+});

@@ -20,7 +20,9 @@
       <a href="#compare"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7"/></svg><span>Compare</span></a>
       <a href="#video"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="4"/><path d="M10 9.2v5.6l4.8-2.8z" fill="currentColor"/></svg><span>Video</span></a>
       <a href="#outliers"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l5-5 4 4 8-9"/><path d="M15 7h5v5"/></svg><span>Outliers</span></a>
+      <a href="#keywords"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg><span>Keywords</span></a>
       <a href="#thumbnails"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="M21 16l-5-5-8 8"/></svg><span>Thumbnail lab</span></a>
+      <a href="#kit"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="3"/><path d="M9 4.5V3h6v1.5M8.5 11l2 2 4-4M8.5 17h7"/></svg><span>Upload kit</span></a>
       <a href="#counter"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.5"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4M5 19a10 10 0 0 1 0-14M19 5a10 10 0 0 1 0 14"/></svg><span>Live counter</span></a>
       <a href="#calculator"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="3"/><path d="M8.5 7.5h7M8.5 12h.01M12 12h.01M15.5 12h.01M8.5 16h.01M12 16h.01M15.5 16h.01"/></svg><span>Calculator</span></a>
     </nav>
@@ -95,6 +97,62 @@
   <div id="o-out" aria-live="polite"></div>
 </section>
 
+<section id="view-keywords" class="view" hidden>
+  <h1>Keyword research</h1>
+  <p class="lede">See what people actually type into YouTube search about your topic, how popular each phrase is, and how hard it is to rank for. Tick the ones you like to copy them as tags or hashtags.</p>
+  <form class="ask" id="kw-form">
+    <input id="kw-q" type="text" autocomplete="off" placeholder="A topic, for example budget camera" aria-label="Topic or keyword">
+    <button type="submit">Find keywords</button>
+  </form>
+  <div id="kw-out" aria-live="polite"></div>
+</section>
+
+<section id="view-kit" class="view" hidden>
+  <h1>Upload kit</h1>
+  <p class="lede">Everything to check before you hit publish: how well your title, description and tags are set up, chapters that YouTube will accept, and how close a channel is to getting paid.</p>
+  <div class="seg kit-tabs" role="group" aria-label="Upload kit tools">
+    <button type="button" data-kit="seo" class="on">SEO check</button>
+    <button type="button" data-kit="chapters">Chapters</button>
+    <button type="button" data-kit="ypp">Monetization progress</button>
+  </div>
+
+  <div class="card kit" id="kit-seo">
+    <div class="kit-grid">
+      <div class="fields">
+        <label>Main keyword (what people would search)<input id="seo-kw" type="text" placeholder="e.g. budget camera"></label>
+        <label>Title<input id="seo-title" type="text" maxlength="100" placeholder="Your video title"></label>
+        <label>Description<textarea id="seo-desc" rows="7" placeholder="Paste your description"></textarea></label>
+        <label>Tags (separate with commas)<textarea id="seo-tags" rows="3" placeholder="budget camera, best cheap camera, …"></textarea></label>
+      </div>
+      <div id="seo-out" aria-live="polite"></div>
+    </div>
+  </div>
+
+  <div class="card kit" id="kit-chapters" hidden>
+    <div class="kit-grid">
+      <div class="fields">
+        <label>Your chapters, one per line<textarea id="ch-in" rows="10" placeholder="0:00 Intro&#10;1:20 Unboxing&#10;4:05 Image quality&#10;9:30 Verdict"></textarea></label>
+        <label>Video length (optional, to check the last chapter)<input id="ch-len" type="text" placeholder="12:47"></label>
+      </div>
+      <div id="ch-out" aria-live="polite"></div>
+    </div>
+  </div>
+
+  <div class="card kit" id="kit-ypp" hidden>
+    <div class="kit-grid">
+      <div class="fields">
+        <form class="fill" id="ypp-load"><label>Fill subscribers from a channel (optional)<input id="ypp-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="youtube.com/@yourchannel"></label><button type="submit">Load</button></form>
+        <label>Subscribers<input id="ypp-subs" type="number" min="0" value="640"></label>
+        <label>Public uploads in the last 90 days<input id="ypp-uploads" type="number" min="0" value="5"></label>
+        <label>Watch hours, last 12 months (from YouTube Studio)<input id="ypp-hours" type="number" min="0" value="1800"></label>
+        <label>Shorts views, last 90 days (from YouTube Studio)<input id="ypp-shorts" type="number" min="0" value="250000"></label>
+        <p class="hint">Watch hours and Shorts views are private, so only you can see them, in YouTube Studio → Analytics. Thresholds can differ by country; YouTube Studio → Earn shows yours.</p>
+      </div>
+      <div id="ypp-out" aria-live="polite"></div>
+    </div>
+  </div>
+</section>
+
 <section id="view-thumbnails" class="view" hidden>
   <h1>Thumbnail lab</h1>
   <p class="lede">Add up to three thumbnail ideas and see how each one looks where people will actually find it: the home page, search, phones and the Up next list. Your images stay on your device and are never uploaded.</p>
@@ -125,6 +183,11 @@
       <button type="button" data-theme-set="dark" class="on">Dark</button>
       <button type="button" data-theme-set="light">Light</button>
       <button type="button" data-theme-set="both">Both</button>
+    </div>
+    <div class="seg" role="group" aria-label="Squint test" id="squint">
+      <button type="button" data-squint="none" class="on">Normal</button>
+      <button type="button" data-squint="gray">Grayscale</button>
+      <button type="button" data-squint="blur">Blurred</button>
     </div>
     <button type="button" id="shuffle" class="ghost">Shuffle position</button>
   </div>

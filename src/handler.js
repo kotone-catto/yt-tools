@@ -1,8 +1,9 @@
 import { CheckError, parseInput } from './checker.js';
 import { analyzeChannel, analyzeVideo, findOutliers, channelCounts, videoCounts } from './yt.js';
+import { suggestKeywords, keywordCompetition } from './keywords.js';
 
 // Bump when results change shape, so cached answers from an older version aren't reused.
-const CACHE_VERSION = 'v6';
+const CACHE_VERSION = 'v7';
 const CACHE_SECONDS = 60 * 60;
 const VIDEO_CACHE_SECONDS = 10 * 60; // videos change fast: reuse for 10 minutes only // reuse a result for 1 hour, so numbers stay fresh but YouTube is asked less
 
@@ -18,6 +19,8 @@ const ROUTES = {
   '/api/outliers': true,
   '/api/counts': true,
   '/api/likes': true,
+  '/api/suggest': true,
+  '/api/competition': true,
 };
 
 async function cachedKey(name, run, ttl = CACHE_SECONDS) {
@@ -73,6 +76,14 @@ export async function handle(request, env = {}) {
   if (!route) return null; // not an API call: static files are served elsewhere
   const raw = url.searchParams.get('url');
   try {
+    if (url.pathname === '/api/suggest') {
+      const o = Object.fromEntries(url.searchParams);
+      return json(await cachedKey(`/api/suggest/${o.gl}/${o.hl}/${(o.q || '').toLowerCase()}`, () => suggestKeywords(o.q, o), 6 * 3600));
+    }
+    if (url.pathname === '/api/competition') {
+      const o = Object.fromEntries(url.searchParams);
+      return json(await cachedKey(`/api/competition/${o.region}/${(o.q || '').toLowerCase()}`, () => keywordCompetition(o.q, o, env.YT_API_KEY), 6 * 3600));
+    }
     if (url.pathname === '/api/likes') {
       const p = parseInput(raw);
       return json(await cachedKey('/api/likes/' + (p.id || p.url), () => videoCounts(raw, env.YT_API_KEY), 30));

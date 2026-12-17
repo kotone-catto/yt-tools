@@ -108,7 +108,7 @@ function examples(after, items, fill) {
 }
 
 // ---------- tabs ----------
-const VIEWS = ['check', 'compare', 'video', 'outliers', 'thumbnails', 'counter', 'calculator'];
+const VIEWS = ['check', 'compare', 'video', 'outliers', 'keywords', 'thumbnails', 'kit', 'counter', 'calculator'];
 function route() {
   const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'check';
   if (v === 'thumbnails') setTimeout(() => autoRivals(), 0);
@@ -124,6 +124,98 @@ function route() {
 let a11yFocus = false;
 addEventListener('hashchange', () => { a11yFocus = true; route(); scrollTo(0, 0); });
 const go = (view) => { location.hash = view; };
+
+// ---------- analytics (compact: one chart, a switch on top) ----------
+const median = (a) => { const s = a.filter((x) => x != null).sort((x, y) => x - y); const h = s.length >> 1; return s.length ? (s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2) : null; };
+const METRICS = {
+  views: { label: 'Views', get: (v) => v.views, fmt: compact },
+  vph: { label: 'Views an hour', get: (v) => v.vph, fmt: vphFmt },
+  likes: { label: 'Likes', get: (v) => v.likes, fmt: compact },
+  likeRate: { label: 'Like rate', get: (v) => (v.likes != null && v.views ? (v.likes / v.views) * 100 : null), fmt: (n) => (n == null ? '—' : n.toFixed(1) + '%') },
+  comments: { label: 'Comments', get: (v) => v.comments, fmt: compact },
+};
+// Bars, oldest upload on the left. The dashed line is the channel's usual value; standout uploads are highlighted.
+function barChart(vids, key) {
+  const m = METRICS[key];
+  const vals = vids.map(m.get);
+  const max = Math.max(...vals.filter((x) => x != null), 1);
+  const mid = median(vals);
+  return `<div class="chart" role="img" aria-label="${esc(m.label)} for each recent upload">
+    ${mid != null ? `<div class="mline" style="bottom:${(mid / max) * 100}%"><span>usual ${esc(m.fmt(mid))}</span></div>` : ''}
+    ${vids.map((v, i) => { const x = vals[i]; return `<a class="bar ${x != null && mid && x >= mid * 2 ? 'hot' : ''} ${v.isShort ? 'short' : ''}" href="https://www.youtube.com/watch?v=${esc(v.id)}" target="_blank" rel="noopener" style="height:${x == null ? 2 : Math.max(2, (x / max) * 100)}%" title="${esc(v.title || '')} · ${esc(m.fmt(x))}"></a>`; }).join('')}
+  </div><div class="axis"><span>${vids.length ? esc(ago(vids[0].published)) : ''}</span><span>newest</span></div>`;
+}
+function hbars(rows, fmt = compact) {
+  const max = Math.max(1, ...rows.map((r) => r.value || 0));
+  const top = Math.max(...rows.map((r) => r.value || 0));
+  return rows.map((r) => `<div class="brow"><span>${esc(r.name)}</span><div class="track"><i class="${r.value === top && top > 0 ? 'hot' : ''}" style="width:${((r.value || 0) / max) * 100}%"></i></div><b>${r.value == null ? '—' : esc(fmt(r.value))}${r.sub ? `<small class="muted"> ${esc(r.sub)}</small>` : ''}</b></div>`).join('');
+}
+function channelAnalytics(d) {
+  const vids = [...d.videos].reverse(); // oldest → newest
+  if (vids.length < 3) return '';
+  const panes = {
+    perf: () => `<div class="seg mini" data-metric-for="perf">${Object.entries(METRICS).map(([k, m], i) => `<button type="button" data-metric="${k}" class="${i ? '' : 'on'}">${esc(m.label)}</button>`).join('')}</div><div class="chart-wrap">${barChart(vids, 'views')}</div>
+      <p class="muted">Each bar is one upload (tap to open it). Highlighted bars got at least twice the channel’s usual result; paler bars are Shorts.</p>`,
+    rhythm: () => {
+      const weeks = Array.from({ length: 12 }, (_, i) => ({ name: i === 0 ? 'This week' : i === 1 ? 'Last week' : `${i} weeks ago`, value: 0 }));
+      d.videos.forEach((v) => { const w = Math.floor(v.ageDays / 7); if (w < 12) weeks[w].value++; });
+      const dates = d.videos.map((v) => Date.parse(v.published)).sort((a, b) => b - a);
+      const gaps = dates.slice(1).map((t, i) => (dates[i] - t) / 86400000);
+      return `<div class="minis"><div><b>${d.summary.uploadsPerWeek ?? '—'}</b><span>videos a week</span></div><div><b>${gaps.length ? Math.round(median(gaps) * 10) / 10 : '—'}</b><span>days between uploads, usually</span></div><div><b>${gaps.length ? Math.round(Math.max(...gaps)) : '—'}</b><span>longest break, days</span></div></div>
+        ${hbars(weeks.slice().reverse(), (n) => String(n))}`;
+    },
+    formats: () => {
+      const L = d.videos.filter((v) => !v.isShort), S = d.videos.filter((v) => v.isShort);
+      const sum = (a) => a.reduce((t, v) => t + v.views, 0);
+      const tv = sum(d.videos) || 1;
+      return `<div class="split"><div><h3>Share of uploads</h3><div class="stack"><i style="width:${(L.length / d.videos.length) * 100}%"></i></div><p class="muted">${L.length} long videos · ${S.length} Shorts</p></div>
+        <div><h3>Share of views</h3><div class="stack"><i style="width:${(sum(L) / tv) * 100}%"></i></div><p class="muted">${Math.round((sum(L) / tv) * 100)}% from long videos · ${Math.round((sum(S) / tv) * 100)}% from Shorts</p></div></div>
+        ${hbars([{ name: 'Long, usual views', value: median(L.map((v) => v.views)) }, { name: 'Shorts, usual views', value: median(S.map((v) => v.views)) }, { name: 'Long, like rate %', value: median(L.map(METRICS.likeRate.get)) }, { name: 'Shorts, like rate %', value: median(S.map(METRICS.likeRate.get)) }], (n) => (n < 100 && n % 1 ? n.toFixed(1) : compact(n)))}`;
+    },
+    lengths: () => {
+      const B = [['Under 1 min', 0, 60], ['1–4 min', 60, 240], ['4–8 min', 240, 480], ['8–15 min', 480, 900], ['15–30 min', 900, 1800], ['30 min+', 1800, 1e9]];
+      const rows = B.map(([name, a, b]) => { const g = d.videos.filter((v) => v.duration >= a && v.duration < b && v.ageDays >= 3); return { name, value: g.length ? median(g.map((v) => v.views)) : null, sub: g.length ? `${g.length} video${g.length === 1 ? '' : 's'}` : '' }; }).filter((r) => r.sub);
+      return `${hbars(rows)}<p class="muted">Usual views for each video length, from uploads at least 3 days old.</p>`;
+    },
+    top: () => {
+      const row = (v, val) => `<a class="vid" href="https://www.youtube.com/watch?v=${esc(v.id)}" target="_blank" rel="noopener">${img(v.thumb)}<div><div class="t">${esc(v.title)}</div><div class="muted">${val}</div></div></a>`;
+      const byViews = [...d.videos].sort((a, b) => b.views - a.views).slice(0, 4);
+      const byVph = [...d.videos].sort((a, b) => b.vph - a.vph).slice(0, 4);
+      return `<div class="split"><div><h3>Most viewed</h3><div class="vids">${byViews.map((v) => row(v, compact(v.views) + ' views · ' + ago(v.published))).join('')}</div></div>
+        <div><h3>Fastest growing</h3><div class="vids">${byVph.map((v) => row(v, vphFmt(v.vph) + ' views an hour')).join('')}</div></div></div>`;
+    },
+  };
+  analyticsData.set('channel', { vids, panes });
+  return `<div class="card analytics" data-an="channel"><div class="an-head"><h2>Analytics</h2><span class="muted">Last ${d.videos.length} uploads</span></div>
+    <div class="seg an-tabs">${[['perf', 'Performance'], ['rhythm', 'Upload rhythm'], ['formats', 'Long vs Shorts'], ['lengths', 'Video length'], ['top', 'Top videos']].map(([k, n], i) => `<button type="button" data-pane="${k}" class="${i ? '' : 'on'}">${n}</button>`).join('')}</div>
+    <div class="an-body">${panes.perf()}</div></div>`;
+}
+// Where one video stands among the channel's other recent uploads of the same format.
+function videoAnalytics(d) {
+  const same = (d.peers || []).filter((p) => p.isShort === d.video.isShort && p.ageDays >= 1);
+  if (same.length < 3) return '';
+  const me = { views: d.stats.views, vph: d.stats.vph, likes: d.stats.likes, comments: d.stats.comments };
+  const rows = ['views', 'vph', 'likeRate', 'comments'].map((k) => {
+    const m = METRICS[k]; const mine = m.get(me); const vals = same.map(m.get).filter((x) => x != null);
+    if (mine == null || !vals.length) return '';
+    // Counts like views are lopsided (one hit dwarfs the rest), so spread them on a log scale; rates stay linear.
+    const tf = k === 'likeRate' ? (x) => x : (x) => Math.log10(Math.max(x, 0) + 1);
+    const all = [...vals, mine].map(tf); const lo = Math.min(...all), hi = Math.max(...all); const pos = (x) => (hi === lo ? 50 : 3 + ((tf(x) - lo) / (hi - lo)) * 94);
+    const rank = vals.filter((x) => x > mine).length + 1; const mid = median(vals);
+    return `<div class="strip-row"><span>${esc(m.label)}</span><div class="strip">${vals.map((x) => `<i style="left:${pos(x)}%"></i>`).join('')}<b style="left:${pos(mine)}%" title="This video: ${esc(m.fmt(mine))}"></b></div>
+      <em>${esc(m.fmt(mine))}<small class="muted"> #${rank} of ${vals.length + 1}${mid ? ` · ${(mine / mid).toFixed(1)}× usual` : ''}</small></em></div>`;
+  }).join('');
+  return `<div class="card analytics"><div class="an-head"><h2>How it stacks up</h2><span class="muted">Against the channel’s last ${same.length} ${d.video.isShort ? 'Shorts' : 'long videos'}</span></div>${rows}
+    <p class="muted">Each dot is one of the channel’s recent videos; the large dot is this one. Further right is better.</p></div>`;
+}
+const analyticsData = new Map();
+document.addEventListener('click', (e) => {
+  const card = e.target.closest('.analytics[data-an]'); if (!card) return;
+  const a = analyticsData.get(card.dataset.an); if (!a) return;
+  const pane = e.target.closest('[data-pane]'), metric = e.target.closest('[data-metric]');
+  if (pane) { card.querySelectorAll('[data-pane]').forEach((b) => b.classList.toggle('on', b === pane)); card.querySelector('.an-body').innerHTML = a.panes[pane.dataset.pane](); }
+  if (metric) { card.querySelectorAll('[data-metric]').forEach((b) => b.classList.toggle('on', b === metric)); card.querySelector('.chart-wrap').innerHTML = barChart(a.vids, metric.dataset.metric); }
+});
 
 // ---------- best time to upload ----------
 // Groups a channel's settled long uploads by weekday and time of day (viewer's local time),
@@ -197,6 +289,7 @@ function channelHtml(d) {
         ${d.adChecks?.length ? `<h3 style="margin-top:14px">Ads on the recent videos we checked</h3>${d.adChecks.map((a) => { const v = d.videos.find((x) => x.id === a.id); return `<div class="quote">${esc(v ? v.title : a.id)}<small>${esc(a.error ? 'couldn’t check this time' : adText(a))}</small></div>`; }).join('')}` : ''}
         ${mon.notes.map((n) => `<p class="note">${esc(n)}</p>`).join('')}</div>
     </div>
+    ${channelAnalytics(d)}
     <details><summary>Best days and times to upload, from this channel’s results</summary>${timing(d)}</details>
     <details><summary>Latest ${Math.min(12, d.videos.length)} uploads and how each did</summary><div class="vids">${vids || '<p class="muted">No public uploads.</p>'}</div>
       <p class="muted">“Usual” is the middle result of the last ${m.sample} uploads that are at least 3 days old, so one viral hit doesn’t throw it off. Views an hour are counted from when each video went up.</p></details>
@@ -231,6 +324,7 @@ function videoMonHtml(d) {
       <div class="tile"><b>${vphFmt(s.vph)}</b><span>Views an hour since it went up</span></div>
       <div class="tile"><b>${e.applies ? money(e.mid) : '$0'}</b><span>${e.applies ? `Likely earned so far (${money(e.low)} to ${money(e.high)})` : 'Earned from YouTube ads'}</span></div>
     </div>
+    ${videoAnalytics(d)}
     <div class="cols">
       <div><h2>Why we think so</h2><ul class="ev">${m.evidence.map((x) => `<li class="w-${esc(x.weight)}"><span>${esc(x.label)}${WEIGHT[x.weight] ? `<span class="wt">${WEIGHT[x.weight]}</span>` : ''}</span><em>${esc(x.value)}</em></li>`).join('')}</ul>
         ${m.notes.map((n) => `<p class="note">${esc(n)}</p>`).join('')}</div>
@@ -361,6 +455,7 @@ $('video-form').addEventListener('submit', (ev) => {
       <div class="tile"><b>${compact(s.comments)}</b><span>Comments · ${pct(s.commentRate)}</span></div>
       <div class="tile"><b>${e.applies ? money(e.mid) : '$0'}</b><span>${e.applies ? `Likely earned so far (${money(e.low)} to ${money(e.high)})` : 'Earned from YouTube ads'}</span></div>
     </div>
+    ${videoAnalytics(d)}
     <div class="cols">
       <div><h2>Title, tags and description</h2>
         <ul class="ev">
@@ -481,6 +576,144 @@ $('o-out').addEventListener('click', (e) => {
   setMode('topic'); $('o-q').value = b.dataset.word; $('o-form').requestSubmit();
 });
 
+// ---------- keywords ----------
+const kw = { list: [], picked: new Set() };
+const visitorLang = () => (navigator.language || 'en').split('-')[0];
+function kwRender() {
+  const groups = [['high', 'Searched a lot'], ['medium', 'Searched sometimes'], ['low', 'Niche searches']];
+  const max = Math.max(...kw.list.map((k) => k.popularity), 1);
+  const chars = [...kw.picked].join(', ').length;
+  $('kw-out').innerHTML = `
+    <div class="kw-bar card"><b>${kw.picked.size} picked</b><span class="muted">${chars} / 500 characters as tags</span>
+      <div class="acts" style="margin:0"><button type="button" class="copy" data-kwcopy="tags" ${kw.picked.size ? '' : 'disabled'}>Copy as tags</button><button type="button" class="copy" data-kwcopy="hashtags" ${kw.picked.size ? '' : 'disabled'}>Copy as hashtags</button><button type="button" class="copy" data-kwcopy="clear" ${kw.picked.size ? '' : 'disabled'}>Clear</button></div></div>
+    ${chars > 500 ? '<p class="note warn">YouTube allows 500 characters of tags. Untick a few.</p>' : ''}
+    ${groups.map(([lvl, name]) => { const g = kw.list.filter((k) => k.level === lvl); return g.length ? `<div class="card kw-group"><h3>${name}</h3>${g.map((k) => `
+      <div class="kw-row" data-k="${esc(k.keyword)}">
+        <label class="kw-pick"><input type="checkbox" ${kw.picked.has(k.keyword) ? 'checked' : ''} data-kwpick="${esc(k.keyword)}"><span>${esc(k.keyword)}</span></label>
+        <div class="kw-pop" title="How often people search it, compared with the others"><i style="width:${(k.popularity / max) * 100}%"></i></div>
+        <button type="button" class="chip" data-kwcomp="${esc(k.keyword)}">How crowded?</button>
+      </div><div class="kw-comp" hidden></div>`).join('')}</div>` : ''; }).join('')}
+    <p class="muted">From YouTube’s own search suggestions for your country and language. Popularity compares these phrases with each other; YouTube doesn’t publish exact search counts.</p>`;
+}
+$('kw-form').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const q = $('kw-q').value.trim();
+  if (!q) return $('kw-q').focus();
+  busy($('kw-form'), $('kw-out'), 'Asking YouTube what people search…', async () => {
+    const d = await api('/api/suggest', { q, hl: visitorLang(), gl: visitorRegion() });
+    kw.list = d.keywords; kw.picked = new Set();
+    kwRender();
+  });
+});
+$('kw-out').addEventListener('change', (e) => { const k = e.target.dataset.kwpick; if (k == null) return; e.target.checked ? kw.picked.add(k) : kw.picked.delete(k); kwRender(); });
+$('kw-out').addEventListener('click', async (e) => {
+  const c = e.target.closest('[data-kwcopy]');
+  if (c) {
+    if (c.dataset.kwcopy === 'clear') { kw.picked.clear(); kwRender(); return; }
+    const list = [...kw.picked];
+    copyText(c.dataset.kwcopy === 'tags' ? list.join(', ') : list.slice(0, 5).map((k) => '#' + k.replace(/[^\p{L}\p{N}]+/gu, '')).join(' '), c);
+    return;
+  }
+  const b = e.target.closest('[data-kwcomp]'); if (!b) return;
+  const box = b.closest('.kw-row').nextElementSibling;
+  if (!box.hidden && box.dataset.loaded) { box.hidden = true; return; }
+  box.hidden = false; box.innerHTML = '<p class="wait">Looking at who ranks for this…</p>';
+  try {
+    const d = await api('/api/competition', { q: b.dataset.kwcomp, region: visitorRegion() });
+    box.dataset.loaded = '1';
+    const LV = { low: 'Easy to rank', medium: 'Some competition', high: 'Crowded' };
+    box.innerHTML = `<div class="comp"><span class="pill comp-${d.level}">${LV[d.level]}</span> <span>${esc(d.note)}</span>
+      <div class="minis"><div><b>${compact(d.medianSubscribers)}</b><span>usual subscribers of top channels</span></div><div><b>${d.smallChannels ?? 0} of ${d.top.length}</b><span>top videos from channels under 10K</span></div><div><b>${compact(d.medianViews)}</b><span>usual views of top videos</span></div><div><b>${d.recentVideos ?? 0}</b><span>top videos from the last 6 months</span></div></div>
+      <div class="comp-thumbs">${d.top.slice(0, 5).map((t) => `<a href="https://www.youtube.com/watch?v=${esc(t.id)}" target="_blank" rel="noopener" title="${esc(t.title)} · ${esc(t.channel)}">${img(t.thumb)}</a>`).join('')}</div></div>`;
+  } catch (err) { box.innerHTML = err.code === 'quota' ? quotaHtml() : `<div class="err">${esc(err.message)}</div>`; startResetTimers(); }
+});
+examples($('kw-form'), [['budget camera', 'budget camera'], ['meal prep', 'meal prep'], ['minecraft build', 'minecraft build']], (v) => { $('kw-q').value = v; $('kw-form').requestSubmit(); });
+
+// ---------- upload kit ----------
+document.querySelector('.kit-tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-kit]'); if (!b) return;
+  document.querySelectorAll('.kit-tabs [data-kit]').forEach((x) => x.classList.toggle('on', x === b));
+  for (const k of ['seo', 'chapters', 'ypp']) $('kit-' + k).hidden = k !== b.dataset.kit;
+});
+const check = (ok, text, tip) => ({ ok, text, tip });
+// Title, description and tag checks, based on YouTube's own guidance and common SEO practice.
+function seo() {
+  const kwd = $('seo-kw').value.trim().toLowerCase(), title = $('seo-title').value.trim(), desc = $('seo-desc').value, tagsRaw = $('seo-tags').value;
+  const tags = tagsRaw.split(',').map((t) => t.trim()).filter(Boolean);
+  const tl = title.toLowerCase(), dl = desc.toLowerCase();
+  const hashtags = desc.match(/#[\p{L}\p{N}_]+/gu) || [];
+  const stamps = (desc.match(/^\s*\(?\d{1,2}:\d{2}(?::\d{2})?\)?\s/gm) || []).length;
+  const kwCount = kwd ? dl.split(kwd).length - 1 : 0;
+  const c = [
+    check(!!kwd, kwd ? 'You picked a main keyword' : 'Pick a main keyword', 'The phrase people would type to find this video. Find one in the Keywords tab.'),
+    check(title.length >= 20 && title.length <= 70, `Title is ${title.length} characters`, title.length > 70 ? 'Over 70 characters gets cut off in search.' : 'Aim for 20 to 70 characters.'),
+    check(kwd && tl.includes(kwd), 'Keyword is in the title', 'Use the exact phrase people search for.'),
+    check(kwd && tl.indexOf(kwd) > -1 && tl.indexOf(kwd) < 40, 'Keyword is near the start of the title', 'The first words carry the most weight and survive cut-offs.'),
+    check(!(title.length > 8 && title === title.toUpperCase()), 'Title isn’t all capitals', 'A word or two in capitals is fine; a whole title reads as shouting.'),
+    check(desc.length >= 250, `Description is ${desc.length} characters`, 'Write at least 250 characters so YouTube understands the video.'),
+    check(kwd && dl.slice(0, 150).includes(kwd), 'Keyword is in the first two lines of the description', 'Only the first lines show before “more”.'),
+    check(kwd && kwCount >= 2 && kwCount <= 5, `Keyword appears ${kwCount} time${kwCount === 1 ? '' : 's'} in the description`, '2 to 5 natural mentions is plenty; more looks like spam.'),
+    check(hashtags.length >= 1 && hashtags.length <= 5, `${hashtags.length} hashtag${hashtags.length === 1 ? '' : 's'}`, hashtags.length > 15 ? 'YouTube ignores every hashtag on videos with more than 15.' : 'Use 1 to 5. The first 3 show above your title.'),
+    check(stamps >= 3, stamps >= 3 ? 'Has chapters' : 'No chapters', 'Chapters help viewers and show in search. Build them in the Chapters tool.'),
+    check(tags.length >= 5 && tags.length <= 20, `${tags.length} tags`, 'Around 5 to 20 tags is a good range; they matter less than title and description.'),
+    check(kwd && tags.some((t) => t.toLowerCase() === kwd), 'Keyword is one of your tags', 'Put your main keyword first in your tags.'),
+    check(tags.join(', ').length <= 500, `Tags use ${tags.join(', ').length} of 500 characters`, 'YouTube rejects tags over 500 characters in total.'),
+  ];
+  const score = Math.round((c.filter((x) => x.ok).length / c.length) * 100);
+  const grade = score >= 85 ? 'Ready to publish' : score >= 60 ? 'Nearly there' : 'Needs work';
+  $('seo-out').innerHTML = `<div class="score-ring" style="--p:${score}"><b>${score}</b><span>${grade}</span></div>
+    <ul class="checks">${c.map((x) => `<li class="${x.ok ? 'ok' : 'no'}"><span>${x.ok ? '✓' : '!'}</span><div><b>${esc(x.text)}</b>${x.ok ? '' : `<small>${esc(x.tip)}</small>`}</div></li>`).join('')}</ul>
+    ${title ? `<h3>How the title shows in search</h3><p class="serp">${esc(title.length > 70 ? title.slice(0, 67) + '…' : title)}</p>` : ''}`;
+}
+for (const id of ['seo-kw', 'seo-title', 'seo-desc', 'seo-tags']) $(id).addEventListener('input', seo);
+
+// Chapters: YouTube needs the first at 0:00, at least 3, in order, each at least 10 seconds long.
+const toSec = (t) => t.split(':').reduce((a, n) => a * 60 + Number(n), 0);
+const fmtTime = (s, long) => { const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = String(s % 60).padStart(2, '0'); return long ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
+function chapters() {
+  const lines = $('ch-in').value.split('\n').map((l) => l.trim()).filter(Boolean);
+  const items = []; const bad = [];
+  lines.forEach((l, i) => { const m = l.match(/^\(?(\d{1,2}(?::\d{1,2}){1,2})\)?\s*[-–—:|]?\s*(.+)$/); if (m) items.push({ t: toSec(m[1]), name: m[2].trim() }); else bad.push(`Line ${i + 1} has no time at the start: “${l.slice(0, 40)}”`); });
+  const len = /^\d{1,2}(:\d{1,2}){1,2}$/.test($('ch-len').value.trim()) ? toSec($('ch-len').value.trim()) : null;
+  const problems = [...bad];
+  if (items.length && items[0].t !== 0) problems.push('The first chapter must start at 0:00.');
+  if (items.length < 3) problems.push('YouTube needs at least 3 chapters.');
+  items.forEach((c, i) => { if (i && c.t <= items[i - 1].t) problems.push(`“${c.name}” isn’t after the chapter before it.`); const end = items[i + 1]?.t ?? len; if (end != null && end - c.t < 10) problems.push(`“${c.name}” is shorter than 10 seconds.`); });
+  if (len != null && items.length && items[items.length - 1].t >= len) problems.push('The last chapter starts after the video ends.');
+  const long = items.some((c) => c.t >= 3600) || (len ?? 0) >= 3600;
+  const out = items.map((c) => `${fmtTime(c.t, long)} ${c.name}`).join('\n');
+  $('ch-out').innerHTML = !lines.length ? '<p class="muted">Type or paste your chapters on the left, one per line, starting with the time.</p>' : `
+    <div class="ch-status ${problems.length ? 'no' : 'ok'}"><b>${problems.length ? 'YouTube won’t show these yet' : 'Ready: YouTube will show these chapters'}</b></div>
+    ${problems.length ? `<ul class="checks">${problems.map((p) => `<li class="no"><span>!</span><div><b>${esc(p)}</b></div></li>`).join('')}</ul>` : ''}
+    ${items.length ? `<div class="copyrow"><h3>Cleaned up, ready to paste in your description</h3><button type="button" class="copy" id="ch-copy">Copy chapters</button></div><pre class="copybox">${esc(out)}</pre>` : ''}`;
+  $('ch-copy')?.addEventListener('click', (e) => copyText(out, e.currentTarget));
+}
+for (const id of ['ch-in', 'ch-len']) $(id).addEventListener('input', chapters);
+
+// Monetization progress toward YouTube's two Partner Program levels (common thresholds; some countries differ).
+function ypp() {
+  const n = (id) => Math.max(0, Number($(id).value) || 0);
+  const subs = n('ypp-subs'), up = n('ypp-uploads'), hrs = n('ypp-hours'), sv = n('ypp-shorts');
+  const bar = (name, have, need, fmt = full) => { const p = Math.min(100, (have / need) * 100); return `<div class="goal-row"><div class="goal-top"><span>${esc(name)}</span><b>${fmt(have)} / ${fmt(need)}</b></div><div class="gbar"><i class="${p >= 100 ? 'done' : ''}" style="width:${p}%"></i></div><small class="muted">${p >= 100 ? 'Done ✓' : `${fmt(need - have)} to go`}</small></div>`; };
+  const tier = (title, what, rows, done) => `<div class="tier ${done ? 'done' : ''}"><div class="tier-head"><b>${title}</b><span class="pill ${done ? 'monetized' : 'unknown'}">${done ? 'You qualify' : 'Not yet'}</span></div><p class="muted">${what}</p>${rows}</div>`;
+  const t1 = subs >= 500 && up >= 3 && (hrs >= 3000 || sv >= 3e6);
+  const t2 = subs >= 1000 && (hrs >= 4000 || sv >= 1e7);
+  $('ypp-out').innerHTML =
+    tier('Level 1: fan funding', 'Memberships, Super Thanks and Shopping. Needs 500 subscribers, 3 uploads in 90 days, and 3,000 watch hours or 3M Shorts views.',
+      bar('Subscribers', subs, 500) + bar('Uploads, last 90 days', up, 3) + bar('Watch hours, 12 months', hrs, 3000) + '<p class="or">or</p>' + bar('Shorts views, 90 days', sv, 3e6, compact), t1) +
+    tier('Level 2: ad money', 'Earn from ads on your videos and Shorts. Needs 1,000 subscribers, and 4,000 watch hours or 10M Shorts views.',
+      bar('Subscribers', subs, 1000) + bar('Watch hours, 12 months', hrs, 4000) + '<p class="or">or</p>' + bar('Shorts views, 90 days', sv, 1e7, compact), t2);
+}
+for (const id of ['ypp-subs', 'ypp-uploads', 'ypp-hours', 'ypp-shorts']) $(id).addEventListener('input', ypp);
+$('ypp-load').addEventListener('submit', (ev) => {
+  ev.preventDefault(); const link = $('ypp-url').value.trim(); if (!link) return $('ypp-url').focus();
+  busy($('ypp-load'), $('ypp-out'), 'Loading the channel…', async () => {
+    const d = await api('/api/counts', { url: link });
+    if (d.subscribers != null) $('ypp-subs').value = d.subscribers;
+    ypp();
+  });
+});
+
 // ---------- thumbnail lab ----------
 const lab = { variants: [{}, {}, {}], active: 0, theme: 'dark', avatar: '', rivals: [], pos: 0, highlight: true, rivalsFrom: '' };
 
@@ -543,6 +776,11 @@ document.querySelectorAll('[data-theme-set]').forEach((b) => b.addEventListener(
   document.querySelectorAll('[data-theme-set]').forEach((x) => x.classList.toggle('on', x === b));
   drawPreviews();
 }));
+$('squint').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-squint]'); if (!b) return;
+  document.querySelectorAll('#squint [data-squint]').forEach((x) => x.classList.toggle('on', x === b));
+  $('previews').dataset.squint = b.dataset.squint;
+});
 $('shuffle').addEventListener('click', () => { lab.pos = (lab.pos + 1 + Math.floor(Math.random() * 4)) % 6; drawPreviews(); });
 function titleCount() {
   const n = [...v('t-title')].length;
@@ -849,6 +1087,7 @@ fetch('/api/config').then((r) => r.json()).then((c) => {
 }).catch(() => {});
 setMode('trending');
 titleCount();
+seo(); chapters(); ypp();
 calc();
 drawSlots();
 drawPreviews();

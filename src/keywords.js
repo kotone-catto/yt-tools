@@ -1,0 +1,104 @@
+// Keyword research: what people type into YouTube search, and how crowded a topic is.
+import { CheckError } from './checker.js';
+
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const API = 'https://www.googleapis.com/youtube/v3/';
+
+const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 100);
+const code2 = (s, d) => (/^[a-z]{2}$/i.test(s || '') ? s.toLowerCase() : d);
+
+// YouTube's own search suggestions (the list that drops down as you type), free and public.
+async function suggestOnce(q, hl, gl, fetchFn) {
+  const url = `https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=${hl}&gl=${gl}&q=${encodeURIComponent(q)}`;
+  try {
+    const r = await fetchFn(url, { headers: { 'User-Agent': UA, Accept: 'application/json' } });
+    if (!r.ok) return [];
+    const text = await r.text();
+    const data = JSON.parse(text);
+    return Array.isArray(data?.[1]) ? data[1].map((x) => (Array.isArray(x) ? x[0] : x)).filter((x) => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+// Asks for suggestions with common starts and endings, which is how people actually search.
+const MODIFIERS = [['', ''], ['how to ', ''], ['best ', ''], ['', ' for beginners'], ['', ' vs'], ['', ' tips'], ['why ', ''], ['', ' 2026']];
+
+export async function suggestKeywords(raw, opts = {}, fetchFn = fetch) {
+  const q = clean(raw).toLowerCase();
+  if (q.length < 2) throw new CheckError('Type a topic or keyword, for example “budget camera”.');
+  const hl = code2(opts.hl, 'en'), gl = code2(opts.gl, 'us');
+  const lists = await Promise.all(MODIFIERS.map(([a, b]) => suggestOnce(a + q + b, hl, gl, fetchFn)));
+  const seen = new Map();
+  lists.forEach((list, li) => list.forEach((s, i) => {
+    const k = s.toLowerCase().trim();
+    if (!k || k === q) return;
+    // Higher in YouTube's list, and from the plain search, means more people search it.
+    const score = (10 - Math.min(i, 9)) * (li === 0 ? 2 : 1);
+    seen.set(k, (seen.get(k) || 0) + score);
+  }));
+  const keywords = [...seen].sort((a, b) => b[1] - a[1]).slice(0, 60).map(([keyword, score]) => ({ keyword, popularity: score }));
+  if (!keywords.length) throw new CheckError('YouTube had no suggestions for that. Try a shorter or more common phrase.', 404);
+  const top = keywords[0].popularity;
+  keywords.forEach((k) => { k.level = k.popularity >= top * 0.6 ? 'high' : k.popularity >= top * 0.25 ? 'medium' : 'low'; });
+  return { ok: true, query: q, keywords, checkedAt: new Date().toISOString() };
+}
+
+async function api(path, params, key, fetchFn) {
+  if (!key) throw new CheckError('This site isn’t fully set up yet. Let the person who shared it with you know.', 500);
+  const r = await fetchFn(API + path + '?' + new URLSearchParams(params), { headers: { 'X-goog-api-key': key, Accept: 'application/json' } });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    if (/quota/i.test(d?.error?.errors?.[0]?.reason || '')) throw new CheckError('This site has used up today’s YouTube lookups.', 429, 'quota');
+    throw new CheckError('YouTube didn’t answer properly. Try again in a minute.', 502);
+  }
+  return d;
+}
+
+const median = (a) => { const s = [...a].sort((x, y) => x - y); const h = s.length >> 1; return s.length ? (s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2) : null; };
+
+// How crowded a keyword is: who ranks at the top of YouTube search for it, and how big they are.
+export async function keywordCompetition(raw, opts = {}, key, fetchFn = fetch) {
+  const q = clean(raw);
+  if (q.length < 2) throw new CheckError('Type a keyword to check.');
+  const region = /^[A-Z]{2}$/.test(opts.region || '') ? opts.region : 'US';
+  const s = await api('search', { part: 'id', type: 'video', q, maxResults: 15, regionCode: region, order: 'relevance' }, key, fetchFn);
+  const ids = (s.items || []).map((i) => i.id?.videoId).filter(Boolean);
+  if (!ids.length) return { ok: true, query: q, level: 'low', results: 0, note: 'Hardly anyone has made a video on this yet.', top: [] };
+  const v = await api('videos', { part: 'snippet,statistics', id: ids.join(',') }, key, fetchFn);
+  const chIds = [...new Set((v.items || []).map((x) => x.snippet.channelId))];
+  const c = await api('channels', { part: 'statistics', id: chIds.join(',') }, key, fetchFn);
+  const subsOf = Object.fromEntries((c.items || []).map((x) => [x.id, x.statistics.hiddenSubscriberCount ? null : Number(x.statistics.subscriberCount)]));
+  const now = Date.now();
+  const top = (v.items || []).map((x) => ({
+    id: x.id,
+    title: x.snippet.title,
+    channel: x.snippet.channelTitle,
+    subscribers: subsOf[x.snippet.channelId] ?? null,
+    views: Number(x.statistics.viewCount || 0),
+    ageDays: Math.round((now - Date.parse(x.snippet.publishedAt)) / 86400000),
+    thumb: (x.snippet.thumbnails?.medium || x.snippet.thumbnails?.default || {}).url || null,
+  }));
+  const subs = top.map((t) => t.subscribers).filter((n) => n != null);
+  const medSubs = median(subs);
+  const medViews = median(top.map((t) => t.views));
+  const small = top.filter((t) => t.subscribers != null && t.subscribers < 10000).length;
+  const recent = top.filter((t) => t.ageDays <= 180).length;
+  const titleHits = top.filter((t) => t.title.toLowerCase().includes(q.toLowerCase())).length;
+  // Big channels, many exact-title matches and few small channels on page one mean a crowded topic.
+  let points = 0;
+  points += medSubs > 1e6 ? 3 : medSubs > 1e5 ? 2 : medSubs > 1e4 ? 1 : 0;
+  points += titleHits >= 10 ? 2 : titleHits >= 5 ? 1 : 0;
+  points += small >= 5 ? -2 : small >= 2 ? -1 : 0;
+  const level = points >= 4 ? 'high' : points >= 2 ? 'medium' : 'low';
+  const note = {
+    high: 'Crowded: big channels dominate the top results. Aim for a more specific angle.',
+    medium: 'Some competition: a strong title and thumbnail can still get you in.',
+    low: 'Good opening: small channels rank here, so new videos have a real chance.',
+  }[level];
+  return {
+    ok: true, query: q, region, level, note,
+    medianSubscribers: medSubs, medianViews: medViews, smallChannels: small, recentVideos: recent, exactTitleMatches: titleHits,
+    results: Number(s.pageInfo?.totalResults || 0), top: top.slice(0, 10), checkedAt: new Date().toISOString(),
+  };
+}
