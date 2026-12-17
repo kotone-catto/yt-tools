@@ -4,9 +4,11 @@ const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const safeUrl = (u) => (/^https:\/\//.test(u || '') ? u : '');
 const img = (u, alt = '') => (safeUrl(u) ? `<img src="${esc(u)}" alt="${esc(alt)}" loading="lazy" referrerpolicy="no-referrer">` : '<div class="noimg"></div>');
-const full = (n) => (n == null ? '—' : Number(n).toLocaleString());
-const compact = (n) => (n == null ? '—' : new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: n < 1e4 ? 1 : n < 1e6 ? 0 : 1 }).format(n));
-const money = (n) => (n == null ? '—' : '$' + (n < 10000 ? Math.round(n).toLocaleString() : compact(n)));
+// Number formatters are costly to create, so make each one once (same output as toLocaleString()).
+const NF = new Intl.NumberFormat(), CF1 = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }), CF0 = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 0 });
+const full = (n) => (n == null ? '—' : NF.format(Number(n)));
+const compact = (n) => (n == null ? '—' : (n < 1e4 ? CF1 : n < 1e6 ? CF0 : CF1).format(n));
+const money = (n) => (n == null ? '—' : '$' + (n < 10000 ? NF.format(Math.round(n)) : compact(n)));
 const vphFmt = (n) => (n == null ? '—' : n >= 100 ? compact(n) : String(n));
 const pct = (n) => (n == null ? '—' : n + '%');
 const ago = (iso) => {
@@ -61,8 +63,10 @@ function copyText(text, btn) {
 
 // ----- Daily allowance reset countdown -----
 // YouTube resets the site's daily allowance at midnight US Pacific time.
+let laClock;
 function msUntilReset() {
-  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: 'numeric', second: 'numeric', hourCycle: 'h23' }).formatToParts(new Date()).map((x) => [x.type, Number(x.value)]));
+  laClock ||= new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: 'numeric', second: 'numeric', hourCycle: 'h23' });
+  const p = Object.fromEntries(laClock.formatToParts(new Date()).map((x) => [x.type, Number(x.value)]));
   const left = 86400 - ((p.hour % 24) * 3600 + p.minute * 60 + p.second);
   return Math.max(0, left * 1000 - new Date().getMilliseconds());
 }
@@ -1060,7 +1064,7 @@ async function imgStats(src) {
       const i = y * W + x;
       const gx = L[i - W + 1] + 2 * L[i + 1] + L[i + W + 1] - L[i - W - 1] - 2 * L[i - 1] - L[i + W - 1];
       const gy = L[i + W - 1] + 2 * L[i + W] + L[i + W + 1] - L[i - W - 1] - 2 * L[i - W] - L[i - W + 1];
-      if (Math.hypot(gx, gy) > 0.5) edges++;
+      if (Math.sqrt(gx * gx + gy * gy) > 0.5) edges++; // same as Math.hypot, several times faster
     }
     return { bright: mean, contrast: Math.sqrt(v / n), colorful, clutter: edges / ((W - 2) * (H - 2)), rgb: [sr / n, sg / n, sb / n] };
   })();
@@ -1361,9 +1365,10 @@ const REGIONS = ['US','GB','CA','AU','IN','BD','PK','DE','FR','ES','BR','MX','ID
 // Country names in the visitor's own language (falls back to the code).
 const countryName = (() => { let dn = null; try { dn = new Intl.DisplayNames(navigator.languages || ['en'], { type: 'region' }); } catch {} return (c) => (c === 'WW' ? 'Worldwide' : dn?.of(c) || c); })();
 // Fill a country picker: Worldwide first, then the countries (sorted by name), with a default picked.
+let countryList;
 function fillCountries(sel, def) {
   if (!sel) return;
-  const list = REGIONS.map((c) => [c, countryName(c)]).sort((a, b) => a[1].localeCompare(b[1]));
+  const list = countryList ||= REGIONS.map((c) => [c, countryName(c)]).sort((a, b) => a[1].localeCompare(b[1]));
   sel.innerHTML = '<option value="WW">Worldwide</option>' + list.map(([c, n]) => `<option value="${c}">${esc(n)}</option>`).join('');
   sel.value = def;
 }
@@ -1539,7 +1544,28 @@ function drawPreviews() {
   queueScores();
   const themes = lab.theme === 'both' ? ['dark', 'light'] : [lab.theme];
   $('previews').className = 'pv-wrap';
-  $('previews').innerHTML = themes.map(previewSet).join('');
+  morph($('previews'), themes.map(previewSet).join(''));
+}
+// Update a big block of markup in place: only the parts that changed are touched, so typing a title doesn't
+// rebuild (and re-lay-out, re-decode) hundreds of thumbnails. The result is the same as setting innerHTML.
+function morph(el, html) {
+  const t = document.createElement('template'); t.innerHTML = html;
+  const sync = (a, b) => {
+    const nb = [...b.childNodes];
+    nb.forEach((y, i) => {
+      const x = a.childNodes[i];
+      if (!x) a.append(y);
+      else if (x.nodeName !== y.nodeName) a.replaceChild(y, x);
+      else if (x.nodeType !== 1) { if (x.nodeValue !== y.nodeValue) x.nodeValue = y.nodeValue; }
+      else {
+        for (const { name } of [...x.attributes]) if (!y.hasAttribute(name)) x.removeAttribute(name);
+        for (const { name, value } of y.attributes) if (x.getAttribute(name) !== value) x.setAttribute(name, value);
+        sync(x, y);
+      }
+    });
+    while (a.childNodes.length > nb.length) a.lastChild.remove();
+  };
+  sync(el, t.content);
 }
 
 // ---------- live counters ----------
@@ -1556,7 +1582,7 @@ function setupCounter(card) {
   const kind = card.dataset.kind;
   const isLikes = kind === 'likes';
   const form = card.querySelector('form'), input = form.querySelector('input'), out = card.querySelector('.ctr-out'), ov = card.querySelector('.ctr-ov');
-  const st = { link: '', timer: null, last: {}, at: 0, d: null };
+  const st = { link: '', timer: null, clock: 0, last: {}, at: 0, d: null };
   const opt = (k) => ov.querySelector(`[data-o="${k}"]`);
   const goalOf = () => Math.max(0, Math.round(Number(opt('goal').value) || 0));
 
@@ -1615,6 +1641,8 @@ function setupCounter(card) {
     const link = await resolveQuery(input, isLikes ? 'video' : 'channel');
     if (!link) return;
     clearInterval(st.timer);
+    // The "Updated N s ago" line only needs a clock once this counter is in use.
+    st.clock ||= setInterval(() => { const u = card.querySelector('.upd'); if (st.at && u) u.textContent = `Updated ${Math.round((Date.now() - st.at) / 1000)} s ago · every ${isLikes ? 30 : 60} s`; }, 1000);
     Object.assign(st, { link, last: {}, at: 0, d: null });
     ov.hidden = true;
     card.querySelector('.ctr-link').innerHTML = '';
@@ -1625,7 +1653,6 @@ function setupCounter(card) {
   });
   ov.addEventListener('change', overlayUrl);
   ov.addEventListener('input', (e) => { if (e.target.dataset.o === 'goal') overlayUrl(); });
-  setInterval(() => { const u = card.querySelector('.upd'); if (st.at && u) u.textContent = `Updated ${Math.round((Date.now() - st.at) / 1000)} s ago · every ${isLikes ? 30 : 60} s`; }, 1000);
 }
 document.querySelectorAll('.ctr').forEach(setupCounter);
 
@@ -1699,8 +1726,9 @@ const liquid = (() => {
   // Bending is costly, so only the big glass pieces get a lens; small tiles and buttons keep the Clear look.
   const SEL = '.top,.tabbar,.ask,.grid-in,#o-form,.panel,.card:not(.panel .card):not(.ctr .card),.ctr,.lab .fields,.calc .fields,.vhead';
   const ns = 'http://www.w3.org/2000/svg';
-  let defs, ro, mo, onScroll, n = 0, on = false;
-  const sized = new WeakMap();
+  let defs, ro, mo, onScroll, n = 0, on = false, hashHooked = false;
+  // The lens depends only on the size, so pieces of the same size share one filter.
+  const sized = new WeakMap(), filters = new Map();
   // Displacement map: red pushes sideways, green up/down; 128 means "no bend". Strong near the edges, flat in the middle.
   function map(w, h, e) {
     const g = (id, x2, y2, horiz) => `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="${x2}" y2="${y2}">` +
@@ -1709,32 +1737,45 @@ const liquid = (() => {
     const svg = `<svg xmlns="${ns}" width="${w}" height="${h}"><defs>${g('r', w, 0, true)}${g('g', 0, h, false)}</defs><rect width="${w}" height="${h}" fill="url(#r)"/><rect width="${w}" height="${h}" fill="url(#g)" style="mix-blend-mode:screen"/></svg>`;
     return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
   }
-  function lens(el) {
-    const r = el.getBoundingClientRect();
-    const w = Math.max(8, Math.round(r.width / 4) * 4), h = Math.max(8, Math.round(r.height / 4) * 4);
-    const prev = sized.get(el);
-    if (prev && prev.w === w && prev.h === h) return;
-    const id = prev?.id || 'lq' + (++n);
+  function filterFor(w, h) {
+    const key = w + 'x' + h;
+    let id = filters.get(key);
+    if (id) return id;
+    id = 'lq' + (++n); filters.set(key, id);
     const edge = Math.min(44, w / 3, h / 2.4);
     const scale = Math.min(34, Math.max(10, Math.min(w, h) * 0.22));
-    let f = defs.querySelector('#' + id);
-    if (!f) { f = document.createElementNS(ns, 'filter'); f.id = id; defs.append(f); }
+    const f = document.createElementNS(ns, 'filter'); f.id = id; defs.append(f);
     f.setAttribute('x', '0'); f.setAttribute('y', '0'); f.setAttribute('width', w); f.setAttribute('height', h);
     f.setAttribute('filterUnits', 'userSpaceOnUse'); f.setAttribute('color-interpolation-filters', 'sRGB');
     f.innerHTML = `<feImage href="${map(w, h, edge)}" x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="none" result="m0"/><feGaussianBlur in="m0" stdDeviation="2" result="m"/>` +
       `<feDisplacementMap in="SourceGraphic" in2="m" scale="${scale}" xChannelSelector="R" yChannelSelector="G"/>`;
-    sized.set(el, { id, w, h });
+    return id;
+  }
+  function lens(el, r = el.getBoundingClientRect()) {
+    if (!r.width && !r.height) return; // hidden (another tab): keep its lens for when it shows again
+    const w = Math.max(8, Math.round(r.width / 4) * 4), h = Math.max(8, Math.round(r.height / 4) * 4);
+    const id = filterFor(w, h);
+    if (sized.get(el) === id) return;
+    sized.set(el, id);
     const v = `url(#${id}) blur(0.6px) saturate(160%)`;
     el.style.backdropFilter = v; el.style.webkitBackdropFilter = v;
     el.classList.add('lq-on');
   }
-  function all() { document.querySelectorAll(SEL).forEach((el) => { if (el.offsetParent || getComputedStyle(el).position === 'fixed') { lens(el); ro.observe(el); } }); }
+  // Read every size first, then write, so the page is laid out once rather than once per piece.
+  function batch(els) { const rs = els.map((el) => el.getBoundingClientRect()); els.forEach((el, i) => lens(el, rs[i])); }
+  function all() {
+    const els = [...document.querySelectorAll(SEL)].filter((el) => el.offsetParent || getComputedStyle(el).position === 'fixed');
+    batch(els); els.forEach((el) => ro.observe(el));
+    // Drop filters no piece on the page uses any more (results that were replaced).
+    const used = new Set([...document.querySelectorAll('.lq-on')].map((el) => sized.get(el)));
+    for (const [key, id] of filters) if (!used.has(id)) { filters.delete(key); defs.querySelector('#' + id)?.remove(); }
+  }
   return {
     ok,
     start() {
       if (!ok || on) return; on = true;
       defs = document.createElementNS(ns, 'svg'); defs.id = 'lq-defs'; defs.setAttribute('aria-hidden', 'true'); document.body.append(defs);
-      ro = new ResizeObserver((items) => items.forEach((i) => on && lens(i.target)));
+      ro = new ResizeObserver((items) => on && batch(items.map((i) => i.target)));
       // Look for new glass pieces only when results appear, not on every tiny text update.
       let t; mo = new MutationObserver((list) => {
         if (!list.some((m) => [...m.addedNodes].some((n) => n.nodeType === 1 && (n.matches?.(SEL) || n.querySelector?.(SEL))))) return;
@@ -1744,11 +1785,11 @@ const liquid = (() => {
       // Pause the bending while scrolling (it has to be redrawn every frame), and bring it back when scrolling stops.
       let st; onScroll = () => { document.documentElement.classList.add('lq-moving'); clearTimeout(st); st = setTimeout(() => document.documentElement.classList.remove('lq-moving'), 180); };
       addEventListener('scroll', onScroll, { passive: true });
-      addEventListener('hashchange', () => setTimeout(() => on && all(), 50));
+      if (!hashHooked) { hashHooked = true; addEventListener('hashchange', () => setTimeout(() => on && all(), 50)); } // once, however often Liquid is switched on
       all();
     },
     stop() {
-      if (!on) return; on = false; ro.disconnect(); mo.disconnect(); defs.remove();
+      if (!on) return; on = false; ro.disconnect(); mo.disconnect(); defs.remove(); filters.clear();
       removeEventListener('scroll', onScroll); document.documentElement.classList.remove('lq-moving');
       document.querySelectorAll('.lq-on').forEach((el) => { el.style.backdropFilter = ''; el.style.webkitBackdropFilter = ''; el.classList.remove('lq-on'); });
     },
