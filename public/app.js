@@ -107,6 +107,47 @@ function examples(after, items, fill) {
   after.after(p);
 }
 
+// ---------- plain search: type a name instead of pasting a link ----------
+// Links, @handles and IDs go straight through; anything else opens a picker of matching channels/videos.
+const looksLikeLink = (s) => /^(https?:\/\/)?((www|m|music)\.)?(youtube\.com|youtu\.be)\//i.test(s) || /^@\S+$/.test(s) || /^UC[\w-]{22}$/.test(s) || (/^[\w-]{11}$/.test(s) && /[\d_-]/.test(s) && /[A-Za-z]/.test(s));
+const picker = (() => {
+  const el = document.createElement('div');
+  el.className = 'picker'; el.hidden = true;
+  el.innerHTML = '<div class="pk-back" data-pk-close></div><div class="pk-sheet card" role="dialog" aria-modal="true" aria-labelledby="pk-title"><div class="an-head"><h2 id="pk-title">Search results</h2><button type="button" class="pk-x" data-pk-close aria-label="Close">✕</button></div><div class="pk-list" aria-live="polite"></div></div>';
+  document.body.append(el);
+  return el;
+})();
+let pickDone = null, pickReturn = null;
+function closePicker(val) { picker.hidden = true; document.documentElement.classList.remove('pk-open'); const f = pickDone; pickDone = null; f?.(val); pickReturn?.focus(); }
+picker.addEventListener('click', (e) => { if (e.target.closest('[data-pk-close]')) closePicker(null); const b = e.target.closest('[data-pk-url]'); if (b) closePicker(b.dataset.pkUrl); });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !picker.hidden) closePicker(null); });
+async function resolveQuery(input, kind = 'any') {
+  const value = input.value.trim();
+  if (!value) { input.focus(); return null; }
+  if (looksLikeLink(value)) return value;
+  pickReturn = input;
+  const list = picker.querySelector('.pk-list');
+  const what = kind === 'channel' ? 'channels' : kind === 'video' ? 'videos' : 'channels and videos';
+  picker.querySelector('#pk-title').textContent = `Pick one: ${what} matching “${value}”`;
+  list.innerHTML = '<p class="wait">Searching YouTube…</p>';
+  picker.hidden = false; document.documentElement.classList.add('pk-open');
+  const chosen = new Promise((res) => { pickDone = res; });
+  try {
+    const d = await api('/api/search', { q: value, type: kind === 'any' ? '' : kind, region: visitorRegion() });
+    if (picker.hidden) return chosen;
+    list.innerHTML = d.results.length ? d.results.map((r) => `<button type="button" class="pk-item ${r.kind}" data-pk-url="${esc(r.url)}">
+        ${r.kind === 'channel' ? (safeUrl(r.thumb) ? `<img class="pk-av" src="${esc(r.thumb)}" alt="" referrerpolicy="no-referrer">` : '<span class="pk-av"></span>') : img(r.thumb)}
+        <span class="pk-txt"><b>${esc(r.name)}</b><small>${r.kind === 'channel' ? `Channel${r.handle ? ' · ' + esc(r.handle) : ''}${r.subscribers ? ' · ' + compact(r.subscribers) + ' subscribers' : ''}` : `Video · ${esc(r.channel)} · ${compact(r.views)} views${r.published ? ' · ' + ago(r.published) : ''}`}</small></span></button>`).join('')
+      : `<p class="note">Nothing found for “${esc(value)}”. Try different words, or paste a link.</p>`;
+    list.querySelector('button')?.focus();
+  } catch (e) {
+    list.innerHTML = e.code === 'quota' ? quotaHtml() : `<div class="err">${esc(e.message)}</div>`; startResetTimers();
+  }
+  const url = await chosen;
+  if (url) input.value = url;
+  return url;
+}
+
 // ---------- tabs ----------
 const VIEWS = ['check', 'compare', 'video', 'outliers', 'keywords', 'thumbnails', 'kit', 'counter', 'calculator'];
 function route() {
@@ -430,10 +471,10 @@ function videoMonHtml(d) {
     <p class="muted">Numbers as of ${new Date(d.checkedAt).toLocaleString()}.</p>
   </div>`;
 }
-$('check-form').addEventListener('submit', (ev) => {
+$('check-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
-  const link = $('check-url').value.trim();
-  if (!link) return $('check-url').focus();
+  const link = await resolveQuery($('check-url'), 'any');
+  if (!link) return;
   busy($('check-form'), $('check-out'), 'Asking YouTube…', async () => {
     if (isVideoLink(link)) {
       const d = await api('/api/video', { url: link });
@@ -485,8 +526,9 @@ function bars(title, list, val, fmt) {
     <div class="track"><i class="${val(d) === top && top > 0 ? 'hot' : ''}" style="width:${((val(d) || 0) / max) * 100}%"></i></div><b>${fmt(val(d))}</b></div>`).join('')}</div>`;
 }
 
-$('compare-form').addEventListener('submit', (ev) => {
+$('compare-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
+  for (const i of [1, 2, 3, 4]) if ($('cmp-' + i).value.trim() && !(await resolveQuery($('cmp-' + i), 'channel'))) return;
   const links = [1, 2, 3, 4].map((i) => $('cmp-' + i).value.trim()).filter(Boolean);
   if (links.length < 2) { $('compare-out').innerHTML = '<div class="err">Add at least two channels to compare.</div>'; return; }
   busy($('compare-form'), $('compare-out'), `Checking ${links.length} channels…`, async () => {
@@ -518,10 +560,10 @@ examples($('compare-form'), [['MrBeast vs MKBHD vs Veritasium', ['@MrBeast', '@m
 
 // ---------- video ----------
 let lastVideo = null;
-$('video-form').addEventListener('submit', (ev) => {
+$('video-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
-  const link = $('video-url').value.trim();
-  if (!link) return $('video-url').focus();
+  const link = await resolveQuery($('video-url'), 'video');
+  if (!link) return;
   busy($('video-form'), $('video-out'), 'Asking YouTube…', async () => {
     const d = await api('/api/video', { url: link });
     lastVideo = { link, d };
@@ -623,8 +665,9 @@ function setMode(m) {
   if (m === 'trending') $('o-q').value = '';
 }
 $('o-modes').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setMode(b.dataset.mode); });
-$('o-form').addEventListener('submit', (ev) => {
+$('o-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
+  if (oMode === 'video' && $('o-video').value.trim() && !(await resolveQuery($('o-video'), 'video'))) return;
   const params = { mode: oMode, period: $('o-period').value, format: $('o-format').value, region: $('o-region').value, min: $('o-min').value };
   if (oMode !== 'trending') params.q = $('o-q').value.trim();
   if (oMode === 'trending' && $('o-cat').value) params.category = $('o-cat').value;
@@ -869,10 +912,11 @@ function seoBenchHtml(d) {
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-copytags]'); if (b) copyText(b.dataset.copytags, b); });
 
 // Rank tracker: where a video or channel shows up in YouTube search, and the SEO gap to the top 10.
-$('rk-form').addEventListener('submit', (ev) => {
+$('rk-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
+  if (!$('rk-q').value.trim()) return $('rk-q').focus();
+  if (!(await resolveQuery($('rk-target'), 'any'))) return;
   const q = $('rk-q').value.trim(), target = $('rk-target').value.trim();
-  if (!q) return $('rk-q').focus(); if (!target) return $('rk-target').focus();
   busy($('rk-form'), $('rk-out'), 'Searching YouTube for that keyword…', async () => {
     const d = await api('/api/rank', { q, target, region: visitorRegion() });
     const g = d.gap, b = g?.benchmark;
@@ -1004,8 +1048,8 @@ function ypp() {
       bar('Subscribers', subs, 1000) + bar('Watch hours, 12 months', hrs, 4000) + '<p class="or">or</p>' + bar('Shorts views, 90 days', sv, 1e7, compact), t2);
 }
 for (const id of ['ypp-subs', 'ypp-uploads', 'ypp-hours', 'ypp-shorts']) $(id).addEventListener('input', ypp);
-$('ypp-load').addEventListener('submit', (ev) => {
-  ev.preventDefault(); const link = $('ypp-url').value.trim(); if (!link) return $('ypp-url').focus();
+$('ypp-load').addEventListener('submit', async (ev) => {
+  ev.preventDefault(); const link = await resolveQuery($('ypp-url'), 'channel'); if (!link) return;
   busy($('ypp-load'), $('ypp-out'), 'Loading the channel…', async () => {
     const d = await api('/api/counts', { url: link });
     if (d.subscribers != null) $('ypp-subs').value = d.subscribers;
@@ -1095,8 +1139,8 @@ addEventListener('keydown', (e) => {
 
 $('fill-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
-  const link = v('fill-url').trim();
-  if (!link) return $('fill-url').focus();
+  const link = await resolveQuery($('fill-url'), 'channel');
+  if (!link) return;
   $('fill-status').textContent = 'Loading videos…';
   try {
     const d = await api('/api/channel', { url: link });
@@ -1260,10 +1304,10 @@ function setupCounter(card) {
     drawGoal();
   }
 
-  form.addEventListener('submit', (ev) => {
+  form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    const link = input.value.trim();
-    if (!link) return input.focus();
+    const link = await resolveQuery(input, isLikes ? 'video' : 'channel');
+    if (!link) return;
     clearInterval(st.timer);
     Object.assign(st, { link, last: {}, at: 0, d: null });
     ov.hidden = true;
@@ -1299,10 +1343,10 @@ function calc() {
     <p class="muted">Estimates from typical industry rates. Real rates depend on niche, audience country and engagement.</p>`;
 }
 for (const id of ['c-views', 'c-short', 'c-rpm', 'c-srpm', 'c-typical']) $(id).addEventListener('input', calc);
-$('calc-load').addEventListener('submit', (ev) => {
+$('calc-load').addEventListener('submit', async (ev) => {
   ev.preventDefault();
-  const link = $('calc-url').value.trim();
-  if (!link) return $('calc-url').focus();
+  const link = await resolveQuery($('calc-url'), 'channel');
+  if (!link) return;
   busy($('calc-load'), $('calc-out'), 'Loading the channel…', async () => {
     const d = await api('/api/channel', { url: link });
     const m = d.summary;

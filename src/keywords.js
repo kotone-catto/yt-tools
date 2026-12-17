@@ -203,3 +203,35 @@ export async function topChannels(rawQ, opts = {}, key, fetchFn = fetch) {
   }).sort((a, b) => (b.subscribers ?? -1) - (a.subscribers ?? -1));
   return { ok: true, query: q, region, channels, checkedAt: new Date().toISOString() };
 }
+
+// Plain search: find channels and/or videos by name, for people who don't have a link.
+export async function searchYouTube(rawQ, opts = {}, key, fetchFn = fetch) {
+  const q = clean(rawQ);
+  if (q.length < 2) throw new CheckError('Type at least two letters to search.');
+  const type = ['channel', 'video'].includes(opts.type) ? opts.type : 'channel,video';
+  const region = /^[A-Z]{2}$/.test(opts.region || '') ? opts.region : 'US';
+  const s = await api('search', { part: 'snippet', q, type, maxResults: 12, regionCode: region }, key, fetchFn);
+  const items = s.items || [];
+  const chIds = items.filter((i) => i.id.kind === 'youtube#channel').map((i) => i.id.channelId);
+  const vIds = items.filter((i) => i.id.kind === 'youtube#video').map((i) => i.id.videoId);
+  const [c, v] = await Promise.all([
+    chIds.length ? api('channels', { part: 'statistics,snippet', id: chIds.join(',') }, key, fetchFn) : { items: [] },
+    vIds.length ? api('videos', { part: 'statistics', id: vIds.join(',') }, key, fetchFn) : { items: [] },
+  ]);
+  const cs = Object.fromEntries((c.items || []).map((x) => [x.id, x]));
+  const vs = Object.fromEntries((v.items || []).map((x) => [x.id, x.statistics]));
+  const results = items.map((i) => {
+    const sn = i.snippet;
+    if (i.id.kind === 'youtube#channel') {
+      const ch = cs[i.id.channelId], st = ch?.statistics || {};
+      return { kind: 'channel', id: i.id.channelId, name: sn.channelTitle || sn.title, handle: ch?.snippet?.customUrl || null,
+        thumb: (sn.thumbnails?.default || {}).url || null, subscribers: st.hiddenSubscriberCount ? null : Number(st.subscriberCount ?? NaN) || null,
+        videos: Number(st.videoCount || 0), url: `https://www.youtube.com/channel/${i.id.channelId}` };
+    }
+    return { kind: 'video', id: i.id.videoId, name: sn.title, channel: sn.channelTitle, thumb: (sn.thumbnails?.medium || sn.thumbnails?.default || {}).url || null,
+      views: Number(vs[i.id.videoId]?.viewCount || 0), published: sn.publishedAt, url: `https://www.youtube.com/watch?v=${i.id.videoId}` };
+  }).filter((r) => r.id);
+  // Channels first: a name search is usually for a channel.
+  results.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'channel' ? -1 : 1));
+  return { ok: true, query: q, type, results };
+}

@@ -1,10 +1,10 @@
 import { CheckError, parseInput } from './checker.js';
 import { analyzeChannel, analyzeVideo, findOutliers, channelCounts, videoCounts } from './yt.js';
 import { recordSnapshot, channelHistory } from './history.js';
-import { suggestKeywords, keywordCompetition, keywordPopularity, rankTracker, topChannels } from './keywords.js';
+import { suggestKeywords, keywordCompetition, keywordPopularity, rankTracker, topChannels, searchYouTube } from './keywords.js';
 
 // Bump when results change shape, so cached answers from an older version aren't reused.
-const CACHE_VERSION = 'v12';
+const CACHE_VERSION = 'v13';
 const CACHE_SECONDS = 60 * 60;
 const VIDEO_CACHE_SECONDS = 10 * 60; // videos change fast: reuse for 10 minutes only // reuse a result for 1 hour, so numbers stay fresh but YouTube is asked less
 
@@ -23,6 +23,7 @@ const ROUTES = {
   '/api/suggest': true,
   '/api/kwpop': true,
   '/api/rank': true,
+  '/api/search': true,
   '/api/history': true,
   '/api/topchannels': true,
   '/api/img': true,
@@ -101,6 +102,10 @@ export async function handle(request, env = {}, ctx = null) {
       return json(await cachedKey(`/api/kwpop/${o.gl}/${o.hl}/${(o.q || '').toLowerCase()}`, () => keywordPopularity(o.q, o), 6 * 3600));
     }
     if (url.pathname === '/api/img') return imageRelay(url.searchParams.get('u'));
+    if (url.pathname === '/api/search') {
+      const o = Object.fromEntries(url.searchParams);
+      return json(await cachedKey(`/api/search/${o.region}/${o.type}/${(o.q || '').toLowerCase()}`, () => searchYouTube(o.q, o, env.YT_API_KEY), 6 * 3600));
+    }
     if (url.pathname === '/api/history') return json(await channelHistory(raw, env));
     if (url.pathname === '/api/rank') {
       const o = Object.fromEntries(url.searchParams);

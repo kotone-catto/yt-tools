@@ -336,3 +336,14 @@ test('growth history frees up room by itself', async () => {
   const recent = (p) => (Date.now() - Date.parse(p.d)) / 864e5 <= 170;
   assert.equal(c.filter(recent).length, pts.filter(recent).length, 'every recent daily point is kept');
 });
+
+test('plain search returns channels first, then videos', async () => {
+  const { searchYouTube } = await import('../src/keywords.js');
+  const f = async (url) => { const u = new URL(url); const p = u.pathname.split('/').pop(); const ok = (b) => ({ ok: true, json: async () => b });
+    if (p === 'search') return ok({ items: [{ id: { kind: 'youtube#video', videoId: 'v1' }, snippet: { title: 'A video', channelTitle: 'MKBHD', thumbnails: {} } }, { id: { kind: 'youtube#channel', channelId: 'UC1' }, snippet: { title: 'Marques Brownlee', channelTitle: 'Marques Brownlee', thumbnails: {} } }] });
+    if (p === 'channels') return ok({ items: [{ id: 'UC1', snippet: { customUrl: '@mkbhd' }, statistics: { subscriberCount: '21500000', videoCount: '1874' } }] });
+    return ok({ items: [{ id: 'v1', statistics: { viewCount: '5000' } }] }); };
+  const r = await searchYouTube('mkbhd', {}, 'k', f);
+  assert.equal(r.results[0].kind, 'channel'); assert.equal(r.results[0].subscribers, 21500000); assert.equal(r.results[0].handle, '@mkbhd');
+  assert.equal(r.results[1].url, 'https://www.youtube.com/watch?v=v1');
+});

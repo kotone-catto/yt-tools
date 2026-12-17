@@ -44,7 +44,7 @@
   <h1>Is this channel monetized?</h1>
   <p class="lede">Paste a link to any YouTube channel, video or Short. You’ll see whether the channel makes money from YouTube and why we think so, plus its key numbers and roughly what it earns.</p>
   <form class="ask" id="check-form">
-    <input id="check-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="youtube.com/@channel or a video link" aria-label="YouTube link">
+    <input id="check-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Paste a link or search a channel or video" aria-label="YouTube link">
     <button type="submit">Check</button>
   </form>
   <div id="check-out" aria-live="polite"></div>
@@ -59,8 +59,8 @@
   </div>
   <div id="cmp-side">
   <form id="compare-form" class="grid-in">
-    <input id="cmp-1" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Channel 1" aria-label="Channel 1">
-    <input id="cmp-2" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Channel 2" aria-label="Channel 2">
+    <input id="cmp-1" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Channel 1: link or name" aria-label="Channel 1">
+    <input id="cmp-2" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Channel 2: link or name" aria-label="Channel 2">
     <input id="cmp-3" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Channel 3 (optional)" aria-label="Channel 3">
     <input id="cmp-4" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Channel 4 (optional)" aria-label="Channel 4">
     <button type="submit">Compare</button>
@@ -80,7 +80,7 @@
   <h1>How is this video doing?</h1>
   <p class="lede">Paste a video to see its views, likes and comments, and whether it’s doing better or worse than that channel usually does.</p>
   <form class="ask" id="video-form">
-    <input id="video-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="youtube.com/watch?v=… or a Shorts link" aria-label="Video link">
+    <input id="video-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Paste a video link or search by title" aria-label="Video link">
     <button type="submit">Analyze</button>
   </form>
   <div id="video-out" aria-live="polite"></div>
@@ -97,7 +97,7 @@
   <form id="o-form">
     <div class="ask" id="o-ask" hidden>
       <input id="o-q" type="text" autocomplete="off" placeholder="A topic, for example budget cameras" aria-label="Topic">
-      <input id="o-video" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Paste a video link" aria-label="Video link" hidden>
+      <input id="o-video" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Paste a video link or search by title" aria-label="Video link" hidden>
     </div>
     <div class="filters">
       <label>Uploaded<select id="o-period"><option value="7d">Last 7 days</option><option value="30d" selected>Last 30 days</option><option value="90d">Last 90 days</option><option value="1y">Last year</option><option value="any">Any time</option></select></label>
@@ -142,7 +142,7 @@
   <div id="kw-rank" hidden>
     <form id="rk-form" class="grid-in">
       <input id="rk-q" type="text" autocomplete="off" placeholder="Keyword, e.g. budget camera" aria-label="Keyword">
-      <input id="rk-target" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Your video or channel link" aria-label="Your video or channel link">
+      <input id="rk-target" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Your video or channel: link or name" aria-label="Your video or channel link">
       <button type="submit">Check ranking</button>
     </form>
     <p class="hint" style="margin-top:8px">Shows where you rank in YouTube search (top 50) and what the videos above you do differently.</p>
@@ -199,7 +199,7 @@
   <div class="card kit" id="kit-ypp" hidden>
     <div class="kit-grid">
       <div class="fields">
-        <form class="fill" id="ypp-load"><label>Fill subscribers from a channel (optional)<input id="ypp-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="youtube.com/@yourchannel"></label><button type="submit">Load</button></form>
+        <form class="fill" id="ypp-load"><label>Fill subscribers from a channel (optional)<input id="ypp-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Your channel: link or name"></label><button type="submit">Load</button></form>
         <label>Subscribers<input id="ypp-subs" type="number" min="0" value="640"></label>
         <label>Public uploads in the last 90 days<input id="ypp-uploads" type="number" min="0" value="5"></label>
         <label>Watch hours, last 12 months (from YouTube Studio)<input id="ypp-hours" type="number" min="0" value="1800"></label>
@@ -229,7 +229,7 @@
       </div>
       <label>Channel picture (optional)<input id="t-avatar" type="file" accept="image/*"></label>
       <form id="fill-form" class="fill">
-        <label>Show real videos from your niche around yours<input id="fill-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="A channel or video you compete with"></label>
+        <label>Show real videos from your niche around yours<input id="fill-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="A channel you compete with: link or name"></label>
         <button type="submit">Load</button>
       </form>
       <p class="hint" id="fill-status">Leave this empty to see what’s trending in your country around your video.</p>
@@ -262,7 +262,7 @@
   <div class="counters">
     <div class="ctr" data-kind="subs">
       <h2>Subscriber counter</h2>
-      <form class="ask"><input type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Your channel link or @handle" aria-label="Channel link"><button type="submit">Start</button></form>
+      <form class="ask"><input type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Your channel: link, @handle or name" aria-label="Channel link"><button type="submit">Start</button></form>
       <div class="ctr-out" aria-live="off"></div>
       <div class="ctr-ov" hidden>
         <div class="filters">
@@ -277,7 +277,7 @@
     </div>
     <div class="ctr" data-kind="likes">
       <h2>Like counter</h2>
-      <form class="ask"><input type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Your live stream or video link" aria-label="Live stream or video link"><button type="submit">Start</button></form>
+      <form class="ask"><input type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Your live stream: link or title" aria-label="Live stream or video link"><button type="submit">Start</button></form>
       <div class="ctr-out" aria-live="off"></div>
       <div class="ctr-ov" hidden>
         <div class="filters">
@@ -297,7 +297,7 @@
   <h1>Earnings and sponsorship calculator</h1>
   <p class="lede">See what your views could earn and how much to ask sponsors for. Type in your own numbers, or paste a channel to fill them in for you.</p>
   <form class="ask" id="calc-load">
-    <input id="calc-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Optional: paste a channel to fill this in" aria-label="Channel link">
+    <input id="calc-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Optional: a channel link or name" aria-label="Channel link">
     <button type="submit">Load channel</button>
   </form>
   <div class="calc">
