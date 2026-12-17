@@ -401,3 +401,13 @@ test('worldwide keywords: suggestions and searches leave the country out', async
   await topChannels('cats', { region: 'WW' }, 'k', f).catch(() => {});
   assert.ok(urls.some((u) => u.includes('/search')) && urls.every((u) => !u.includes('regionCode')));
 });
+
+test('a single YouTube server hiccup is retried once', async () => {
+  const { fetchRetry } = await import('../src/yt.js');
+  let n = 0;
+  const flaky = async () => (++n === 1 ? new Response('{}', { status: 503 }) : new Response('{"ok":1}'));
+  const r = await fetchRetry(flaky, 'https://x');
+  assert.equal(r.status, 200); assert.equal(n, 2);
+  n = 0; const quota = async () => { n++; return new Response('{}', { status: 403 }); };
+  assert.equal((await fetchRetry(quota, 'https://x')).status, 403); assert.equal(n, 1); // not retried
+});

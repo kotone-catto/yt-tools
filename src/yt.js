@@ -12,12 +12,21 @@ export const RPM = {
   short: { low: 0.03, mid: 0.06, high: 0.1 },
 };
 
+// YouTube's API now and then fails a single request (a server hiccup): try once more before giving up.
+export async function fetchRetry(fetchFn, url, init) {
+  try {
+    const r = await fetchFn(url, init);
+    if (r.status < 500) return r;
+  } catch {}
+  await new Promise((ok) => setTimeout(ok, 350));
+  return fetchFn(url, init);
+}
 async function api(path, params, key, fetchFn) {
   if (!key) throw new CheckError('This site isn’t fully set up yet. Let the person who shared it with you know.', 500);
   const url = API + path + '?' + new URLSearchParams(params);
   let res;
   try {
-    res = await fetchFn(url, { headers: { 'X-goog-api-key': key, Accept: 'application/json' } });
+    res = await fetchRetry(fetchFn, url, { headers: { 'X-goog-api-key': key, Accept: 'application/json' } });
   } catch (e) {
     throw new CheckError('Couldn’t reach YouTube. Check your internet connection and try again.', 502);
   }

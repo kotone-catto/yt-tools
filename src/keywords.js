@@ -1,6 +1,6 @@
 // Keyword research: what people type into YouTube search, and how crowded a topic is.
 import { CheckError, parseInput } from './checker.js';
-import { resolveChannelId } from './yt.js';
+import { resolveChannelId, fetchRetry } from './yt.js';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const API = 'https://www.googleapis.com/youtube/v3/';
@@ -52,7 +52,7 @@ export async function suggestKeywords(raw, opts = {}, fetchFn = fetch) {
 
 async function api(path, params, key, fetchFn) {
   if (!key) throw new CheckError('This site isn’t fully set up yet. Let the person who shared it with you know.', 500);
-  const r = await fetchFn(API + path + '?' + new URLSearchParams(params), { headers: { 'X-goog-api-key': key, Accept: 'application/json' } });
+  const r = await fetchRetry(fetchFn, API + path + '?' + new URLSearchParams(params), { headers: { 'X-goog-api-key': key, Accept: 'application/json' } }).catch(() => { throw new CheckError('Couldn’t reach YouTube. Check your internet connection and try again.', 502); });
   const d = await r.json().catch(() => ({}));
   if (!r.ok) {
     if (/quota/i.test(d?.error?.errors?.[0]?.reason || '')) throw new CheckError('This site has used up today’s YouTube lookups.', 429, 'quota');
