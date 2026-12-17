@@ -89,7 +89,7 @@ export async function keywordCompetition(raw, opts = {}, key, fetchFn = fetch) {
   let points = 0;
   points += medSubs > 1e6 ? 3 : medSubs > 1e5 ? 2 : medSubs > 1e4 ? 1 : 0;
   points += titleHits >= 10 ? 2 : titleHits >= 5 ? 1 : 0;
-  points += small >= 5 ? -2 : small >= 2 ? -1 : 0;
+  points += small >= 5 ? -2 : small >= 2 ? -1 : small === 0 ? 1 : 0; // no small channel on page one is a bad sign
   const level = points >= 4 ? 'high' : points >= 2 ? 'medium' : 'low';
   const note = {
     high: 'Crowded: big channels dominate the top results. Aim for a more specific angle.',
