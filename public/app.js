@@ -440,6 +440,17 @@ let lastChannelLink = '';
 // A pasted video or Short gets a verdict for that video; a channel link gets the whole channel.
 const isVideoLink = (s) => /youtu\.be\/|[?&]v=[\w-]{11}|\/(shorts|live|embed)\/[\w-]{11}/i.test(s) || /^[\w-]{11}$/.test(s.trim());
 
+// A button that saves the video's biggest thumbnail (named after the video).
+function thumbDownload(v) {
+  const t = v.thumbBig || (v.thumb ? { url: v.thumb } : null);
+  if (!t) return '';
+  const size = t.width && t.height ? `${t.width}×${t.height}` : '';
+  const small = t.width && t.width < 1280;
+  return `<a class="copy dl" href="/api/img?u=${encodeURIComponent(t.url)}&dl=${encodeURIComponent(v.title || 'thumbnail')}" download="${esc(fileName(v.title))}.jpg">${DL_ICON}Download thumbnail${size ? ` <small>${size}</small>` : ''}</a>${small ? '<small class="muted dl-note">This is the biggest size YouTube has for this video.</small>' : ''}`;
+}
+const fileName = (t) => ((t || '').normalize('NFKD').replace(/[^\w .()-]+/g, '-').replace(/-{2,}/g, '-').trim().slice(0, 80) || 'thumbnail');
+const DL_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>';
+
 function videoMonHtml(d) {
   const v = d.video, m = d.monetization, c = d.channel, s = d.stats, e = d.earnings;
   const LV = { monetized: 'This video is monetized', likely: 'Probably monetized', unknown: 'Can’t tell', unlikely: 'Probably not monetized', not_monetized: 'Not monetized' };
@@ -447,7 +458,7 @@ function videoMonHtml(d) {
   <div class="verdict ${m.verdict}">${ICON[m.verdict]}<div><b>${LV[m.verdict]}</b><span>${esc(m.detail)}</span>${m.confidence ? `<small class="conf">How sure: ${esc(m.confidence)}</small>` : ''}</div></div>
   <div class="panel">
     <div class="vrow">
-      <a href="${esc(v.url)}" target="_blank" rel="noopener">${img(v.thumb, 'Thumbnail')}</a>
+      <div class="thumbcol"><a href="${esc(v.url)}" target="_blank" rel="noopener">${img(v.thumb, 'Thumbnail')}</a>${thumbDownload(v)}</div>
       <div><h2>${esc(v.title)}</h2>
         <p class="muted">${ago(v.published)}${v.duration ? ' · ' + clock(v.duration) : ''}${v.isShort ? ' · Short' : ''}</p>
         <p class="adline">Ads: <b>${esc(v.isShort ? 'Shorts earn from a shared ad pool' : adText(d.ads))}</b></p></div>
@@ -571,7 +582,7 @@ $('video-form').addEventListener('submit', async (ev) => {
     const kind = v.isShort ? 'Short' : 'long video';
     $('video-out').innerHTML = `
     <div class="vhead">
-      <a href="${esc(v.url)}" target="_blank" rel="noopener">${img(v.thumb, 'Thumbnail')}</a>
+      <div class="thumbcol"><a href="${esc(v.url)}" target="_blank" rel="noopener">${img(v.thumb, 'Thumbnail')}</a>${thumbDownload(v)}</div>
       <div>
         <h2>${esc(v.title)}</h2>
         <p class="muted">${esc(c.name)} · <span class="pill ${c.verdict}">${LABEL[c.verdict]}</span> · ${ago(v.published)}${v.duration ? ' · ' + clock(v.duration) : ''}${v.isShort ? ' · Short' : ''}</p>

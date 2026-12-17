@@ -347,3 +347,20 @@ test('plain search returns channels first, then videos', async () => {
   assert.equal(r.results[0].kind, 'channel'); assert.equal(r.results[0].subscribers, 21500000); assert.equal(r.results[0].handle, '@mkbhd');
   assert.equal(r.results[1].url, 'https://www.youtube.com/watch?v=v1');
 });
+
+test('thumbnail download: only YouTube images, saved as a file named after the video', async () => {
+  const { handle } = await import('../src/handler.js');
+  const real = globalThis.fetch;
+  globalThis.fetch = async () => new Response('img', { headers: { 'content-type': 'image/jpeg' } });
+  try {
+    const u = encodeURIComponent('https://i.ytimg.com/vi/abc/maxresdefault.jpg');
+    const r = await handle(new Request(`https://x/api/img?u=${u}&dl=${encodeURIComponent('My "best" video / 2026')}`));
+    assert.equal(r.status, 200);
+    const cd = r.headers.get('content-disposition');
+    assert.match(cd, /^attachment; filename="My -best- video - 2026\.jpg"/);
+    const plain = await handle(new Request(`https://x/api/img?u=${u}`));
+    assert.equal(plain.headers.get('content-disposition'), null);
+    const bad = await handle(new Request(`https://x/api/img?u=${encodeURIComponent('https://evil.example/x.jpg')}&dl=x`));
+    assert.equal(bad.status, 403);
+  } finally { globalThis.fetch = real; }
+});

@@ -4,7 +4,7 @@ import { recordSnapshot, channelHistory } from './history.js';
 import { suggestKeywords, keywordCompetition, keywordPopularity, rankTracker, topChannels, searchYouTube } from './keywords.js';
 
 // Bump when results change shape, so cached answers from an older version aren't reused.
-const CACHE_VERSION = 'v13';
+const CACHE_VERSION = 'v14';
 const CACHE_SECONDS = 60 * 60;
 const VIDEO_CACHE_SECONDS = 10 * 60; // videos change fast: reuse for 10 minutes only // reuse a result for 1 hour, so numbers stay fresh but YouTube is asked less
 
@@ -74,13 +74,21 @@ async function cached(name, raw, run) {
 }
 
 // Lets the page read YouTube thumbnail pixels (for the thumbnail score). Only YouTube's image hosts.
-async function imageRelay(u) {
+async function imageRelay(u, dl = null) {
   let target;
   try { target = new URL(u); } catch { return new Response('Bad image link', { status: 400 }); }
   if (target.protocol !== 'https:' || !['i.ytimg.com', 'yt3.ggpht.com', 'i9.ytimg.com'].includes(target.hostname)) return new Response('Not allowed', { status: 403 });
-  const r = await fetch(target.toString(), { cf: { cacheTtl: 86400, cacheEverything: true } });
+  let r;
+  try { r = await fetch(target.toString(), { cf: { cacheTtl: 86400, cacheEverything: true } }); } catch { return new Response('Couldn’t reach YouTube for this image. Try again.', { status: 502 }); }
   if (!r.ok) return new Response('Image not found', { status: 404 });
-  return new Response(r.body, { headers: { 'content-type': r.headers.get('content-type') || 'image/jpeg', 'cache-control': 'public, max-age=86400' } });
+  const headers = { 'content-type': r.headers.get('content-type') || 'image/jpeg', 'cache-control': 'public, max-age=86400' };
+  if (dl != null) {
+    // Save as a file named after the video (only safe characters; the rest become dashes).
+    const ext = /webp/.test(headers['content-type']) ? 'webp' : 'jpg';
+    const name = (dl.normalize('NFKD').replace(/[^\w .()-]+/g, '-').replace(/-{2,}/g, '-').trim().slice(0, 80) || 'thumbnail') + '.' + ext;
+    headers['content-disposition'] = `attachment; filename="${name.replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+  }
+  return new Response(r.body, { headers });
 }
 
 export async function handle(request, env = {}, ctx = null) {
@@ -101,7 +109,7 @@ export async function handle(request, env = {}, ctx = null) {
       const o = Object.fromEntries(url.searchParams);
       return json(await cachedKey(`/api/kwpop/${o.gl}/${o.hl}/${(o.q || '').toLowerCase()}`, () => keywordPopularity(o.q, o), 6 * 3600));
     }
-    if (url.pathname === '/api/img') return imageRelay(url.searchParams.get('u'));
+    if (url.pathname === '/api/img') return imageRelay(url.searchParams.get('u'), url.searchParams.get('dl'));
     if (url.pathname === '/api/search') {
       const o = Object.fromEntries(url.searchParams);
       return json(await cachedKey(`/api/search/${o.region}/${o.type}/${(o.q || '').toLowerCase()}`, () => searchYouTube(o.q, o, env.YT_API_KEY), 6 * 3600));

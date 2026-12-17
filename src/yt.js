@@ -68,6 +68,8 @@ export function estimateLikes(views, peers) {
 }
 
 const bestThumb = (t = {}) => (t.maxres || t.standard || t.high || t.medium || t.default || {}).url || null;
+// The largest thumbnail YouTube keeps for a video, with its size (usually 1280×720).
+const bigThumb = (t = {}) => { const b = t.maxres || t.standard || t.high || t.medium || t.default; return b?.url ? { url: b.url, width: b.width || null, height: b.height || null } : null; };
 
 // ---- Resolving a pasted link to a channel ID --------------------------------
 
@@ -356,6 +358,7 @@ export async function analyzeVideo(raw, key, fetchFn = fetch) {
       isLive: !!v.liveStreamingDetails,
       madeForKids: !!v.status?.madeForKids,
       thumb: bestThumb(v.snippet.thumbnails),
+      thumbBig: bigThumb(v.snippet.thumbnails),
       tags: v.snippet.tags || [],
       titleLength: [...v.snippet.title].length,
       description: {
