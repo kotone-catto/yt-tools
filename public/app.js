@@ -72,6 +72,9 @@ function route() {
   const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'check';
   for (const x of VIEWS) $('view-' + x).hidden = x !== v;
   document.querySelectorAll('.tabs a').forEach((a) => (a.getAttribute('href') === '#' + v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+  // On narrow screens, scroll the tab row so the current section's tab is visible.
+  const cur = document.querySelector('.tabs a[aria-current]'), row = document.querySelector('.tabs');
+  if (cur && row && (cur.offsetLeft < row.scrollLeft || cur.offsetLeft + cur.offsetWidth > row.scrollLeft + row.clientWidth)) row.scrollLeft = cur.offsetLeft - 16;
   if (a11yFocus) $('view-' + v).querySelector('h1').focus?.();
 }
 let a11yFocus = false;
