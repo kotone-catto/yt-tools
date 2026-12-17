@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=Roboto:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/app.css">
+<script>try{const t=localStorage.getItem('ytt-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch{}</script>
 </head>
 <body>
 <header class="top">
@@ -22,6 +23,11 @@
       <a href="#counter">Live counter</a>
       <a href="#calculator">Calculator</a>
     </nav>
+    <div class="mode" role="group" aria-label="Light or dark mode">
+      <button type="button" data-mode-set="light">Light</button>
+      <button type="button" data-mode-set="auto">Auto</button>
+      <button type="button" data-mode-set="dark">Dark</button>
+    </div>
   </div>
 </header>
 

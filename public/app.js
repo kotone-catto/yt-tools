@@ -71,7 +71,7 @@ const VIEWS = ['check', 'compare', 'video', 'outliers', 'thumbnails', 'counter',
 function route() {
   const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'check';
   for (const x of VIEWS) $('view-' + x).hidden = x !== v;
-  document.querySelectorAll('.tabs a').forEach((a) => a.toggleAttribute('aria-current', a.getAttribute('href') === '#' + v));
+  document.querySelectorAll('.tabs a').forEach((a) => (a.getAttribute('href') === '#' + v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
   if (a11yFocus) $('view-' + v).querySelector('h1').focus?.();
 }
 let a11yFocus = false;
@@ -128,7 +128,7 @@ function channelHtml(d) {
        ${d.verdict !== 'monetized' ? '<p class="note">This only applies if the channel is monetized, which we couldn’t confirm.</p>' : ''}`
     : `<div class="money">$0 <small>from ads</small></div><p class="muted">The channel isn’t monetized, so it earns nothing from YouTube ads. It may still earn from sponsors.</p>`;
   return `
-  <div class="verdict ${d.verdict}">${ICON[d.verdict]}<div><b>${LABEL[d.verdict]}</b><span>${esc(mon.detail)}</span><small class="conf">How sure: ${esc(mon.confidence)}</small></div></div>
+  <div class="verdict ${d.verdict}">${ICON[d.verdict]}<div><b>${LABEL[d.verdict]}</b><span>${esc(mon.detail)}</span>${mon.confidence ? `<small class="conf">How sure: ${esc(mon.confidence)}</small>` : ''}</div></div>
   <div class="panel">
     <div class="who">${safeUrl(c.avatar) ? `<img src="${esc(c.avatar)}" alt="" referrerpolicy="no-referrer">` : ''}
       <div><a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.name)}</a>
@@ -613,6 +613,15 @@ $('calc-load').addEventListener('submit', (ev) => {
 });
 
 // ---------- start ----------
+// Light / dark / auto (follows the device). Remembered only in this browser.
+function setTheme(m) {
+  if (m === 'light' || m === 'dark') document.documentElement.dataset.theme = m;
+  else delete document.documentElement.dataset.theme;
+  try { m === 'auto' ? localStorage.removeItem('ytt-theme') : localStorage.setItem('ytt-theme', m); } catch {}
+  document.querySelectorAll('[data-mode-set]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.modeSet === m)));
+}
+document.querySelectorAll('[data-mode-set]').forEach((b) => b.addEventListener('click', () => setTheme(b.dataset.modeSet)));
+setTheme(document.documentElement.dataset.theme || 'auto');
 fetch('/api/config').then((r) => r.json()).then((c) => {
   if (!c.ok) return;
   $('site-name').textContent = c.name;
