@@ -333,6 +333,9 @@ function channelPace(d, h) {
 const MILESTONES = [100, 500, 1e3, 5e3, 1e4, 25e3, 5e4, 1e5, 25e4, 5e5, 1e6, 2e6, 5e6, 1e7, 2e7, 5e7, 1e8, 2e8, 5e8];
 const HORIZONS = [['30 days', 30], ['3 months', 91], ['6 months', 182], ['1 year', 365], ['2 years', 730], ['5 years', 1826]];
 let projState = null;
+// Projections need more precision than elsewhere, so 6.03B and 6.08B don't both read as "6B".
+const PCF = new Intl.NumberFormat('en', { notation: 'compact', maximumSignificantDigits: 3 });
+const pcompact = (n) => (n == null ? '—' : PCF.format(n));
 function projectionHtml(d, h, key = 's') {
   const pace = channelPace(d, h);
   if (!pace) return '<p class="note">This channel hides its numbers, so there’s nothing to project.</p>';
@@ -342,16 +345,16 @@ function projectionHtml(d, h, key = 's') {
   const rate = { s: pace.subs, v: pace.views, n: perWeek / 7 };
   const at = (k, days, f = 1) => (base[k] == null || rate[k] == null ? null : Math.max(0, Math.round(base[k] + rate[k] * f * days)));
   const dateIn = (days) => new Date(Date.now() + days * DAY_MS).toLocaleDateString([], { month: 'short', year: 'numeric' });
-  const fmt = (k, n) => (n == null ? '—' : k === 'n' ? full(n) : compact(n));
-  const range = (k, days) => { if (k === 'n' || base[k] == null) return ''; const lo = at(k, days, rate[k] >= 0 ? 1 - u : 1 + u), hi = at(k, days, rate[k] >= 0 ? 1 + u : 1 - u); return lo === hi ? '' : `<small class="muted">${compact(lo)}–${compact(hi)}</small>`; };
+  const fmt = (k, n) => (n == null ? '—' : k === 'n' ? full(n) : pcompact(n));
+  const range = (k, days) => { if (k === 'n' || base[k] == null) return ''; const lo = at(k, days, rate[k] >= 0 ? 1 - u : 1 + u), hi = at(k, days, rate[k] >= 0 ? 1 + u : 1 - u); return lo === hi ? '' : `<small class="muted">${pcompact(lo)}–${pcompact(hi)}</small>`; };
   // milestones for subscribers
   let miles = '';
   if (st.subscribers != null && pace.subs != null) {
     if (pace.subs > 0.01) {
       const next = MILESTONES.filter((m) => m > st.subscribers).slice(0, 3).map((m) => ({ m, days: (m - st.subscribers) / pace.subs })).filter((x) => x.days < 20 * 365);
-      miles = next.length ? `<div class="miles">${next.map((x) => `<div><b>${compact(x.m)}</b><span>subscribers ${x.days < 45 ? `in about ${Math.max(1, Math.round(x.days))} day${Math.round(x.days) === 1 ? '' : 's'}` : x.days < 548 ? `in about ${Math.round(x.days / 30.4)} months` : `in about ${(x.days / 365).toFixed(1)} years`}</span><small>${dateIn(x.days)}</small></div>`).join('')}</div>` : '';
+      miles = next.length ? `<div class="miles">${next.map((x) => `<div><b>${pcompact(x.m)}</b><span>subscribers ${x.days < 45 ? `in about ${Math.max(1, Math.round(x.days))} day${Math.round(x.days) === 1 ? '' : 's'}` : x.days < 548 ? `in about ${Math.round(x.days / 30.4)} months` : `in about ${(x.days / 365).toFixed(1)} years`}</span><small>${dateIn(x.days)}</small></div>`).join('')}</div>` : '';
       if (st.subscribers < 1000) miles += `<p class="note">At this pace they reach the 1,000 subscribers YouTube asks for to join the Partner Program around <b>${dateIn((1000 - st.subscribers) / pace.subs)}</b>.</p>`;
-    } else miles = `<p class="note">${pace.subs < -0.01 ? `Losing about ${compact(Math.round(-pace.subs * 30))} subscribers a month at the moment.` : 'Subscriber count is flat at the moment.'}</p>`;
+    } else miles = `<p class="note">${pace.subs < -0.01 ? `Losing about ${pcompact(Math.round(-pace.subs * 30))} subscribers a month at the moment.` : 'Subscriber count is flat at the moment.'}</p>`;
   }
   // chart: past (saved history) then the projected year, with a band for the likely range
   const chart = (() => {
@@ -371,7 +374,7 @@ function projectionHtml(d, h, key = 's') {
   const how = pace.kind === 'measured'
     ? `Based on the pace measured over the last ${pace.span} days of saved history${pace.subsRough ? ' (subscribers estimated from views, since YouTube’s rounded count hasn’t moved)' : ''}.`
     : 'Estimated from the channel’s public numbers: daily views from its lifetime and recent uploads, and how many viewers usually subscribe. The panel saves this channel’s numbers daily, so after two weeks this becomes a measured pace.';
-  const perDay = (k, label) => (rate[k] == null ? '' : `<div><b>${rate[k] >= 0 ? '+' : '−'}${k === 'n' ? (Math.abs(rate[k]) * 30).toFixed(1) : compact(Math.abs(Math.round(rate[k] * (k === 's' && Math.abs(rate[k]) < 1 ? 30 : 1))))}</b><span>${label}</span></div>`);
+  const perDay = (k, label) => (rate[k] == null ? '' : `<div><b>${rate[k] >= 0 ? '+' : '−'}${k === 'n' ? (Math.abs(rate[k]) * 30).toFixed(1) : pcompact(Math.abs(Math.round(rate[k] * (k === 's' && Math.abs(rate[k]) < 1 ? 30 : 1))))}</b><span>${label}</span></div>`);
   const subsLabel = pace.subs != null && Math.abs(pace.subs) < 1 ? 'subscribers a month' : 'subscribers a day';
   return `<div class="seg mini" data-pkey>${[['s', 'Subscribers'], ['v', 'Total views'], ['n', 'Videos']].map(([k, n]) => `<button type="button" data-pk="${k}" class="${k === key ? 'on' : ''}">${n}</button>`).join('')}</div>
     <div class="minis">${perDay('s', subsLabel)}${perDay('v', 'views a day')}${perDay('n', 'videos a month')}</div>
