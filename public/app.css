@@ -768,3 +768,16 @@ svg.line .today{stroke:var(--mute);stroke-width:1;stroke-dasharray:2 4}
 .peek-row b{display:block;font-size:22px;letter-spacing:-.02em}.peek-row span{display:block;font-size:13px}.peek-row small{color:var(--mute);font-size:12px}
 .peek-more{margin-top:12px;border-radius:999px}
 @media(max-width:560px){.proj-peek{padding:14px}.peek-row{grid-template-columns:minmax(0,1fr)}.peek-more{width:100%}}
+
+/* Firefox only, channel-size pages: Firefox's software renderer repaints every glass detail as each new strip
+   of the page scrolls into view. Here the glass keeps its tint and colours but drops the rim line, the top
+   shine and the shadows, which reads almost the same and scrolls a lot smoother (~47 -> ~53 fps on a busy page).
+   Every other browser keeps the full look. */
+@supports (-moz-appearance:none){
+  html body .top::before,html body .ask::before,html body .grid-in::before,html body #o-form::before,html body .panel::before,html body .card::before,html body .ctr::before,html body .lab .slots::before,html body .lab .fields::before,html body .calc .fields::before,html body .scroll:has(table)::before,html body .bars>div::before,html body .vhead::before,html body .foot::before,html body .seg::before,html body .mode::before,html body button:not(.chip):not(.x)::before,html body .tabs a[aria-current=page]::before,html body .tile::before,html body .verdict::before,html body .chip::before{display:none}
+  html body .ask::after,html body .grid-in::after,html body #o-form::after,html body .card::after,html body .ctr::after,html body .lab .slots::after,html body .lab .fields::after,html body .calc .fields::after,html body .scroll:has(table)::after,html body .bars>div::after,html body .vhead::after,html body .tile::after,html body .panel::after{display:none}
+  html body .top,html body .ask,html body .grid-in,html body #o-form,html body .panel,html body .card,html body .ctr,html body .lab .slots,html body .lab .fields,html body .calc .fields,html body .scroll:has(table),html body .bars>div,html body .vhead,html body .foot,html body .tile,html body .chip,html body .acts button,html body .ex button{box-shadow:none!important}
+  /* keep every surface's edge as a thin border (cheap to draw) and a tiny shadow on the small pieces */
+  html body .top,html body .ask,html body .grid-in,html body #o-form,html body .panel,html body .card,html body .ctr,html body .lab .slots,html body .lab .fields,html body .calc .fields,html body .scroll:has(table),html body .bars>div,html body .vhead,html body .foot,html body .tile,html body .chip,html body .acts button,html body .ex button{border:1px solid light-dark(rgba(255,255,255,.85),rgba(255,255,255,.13))!important}
+  html body .tile,html body .chip,html body .acts button,html body .ex button,html body .minis div,html body .peek-row>div,html body .copy{box-shadow:0 1px 3px light-dark(rgba(30,40,90,.14),rgba(0,0,0,.45))!important}
+}
