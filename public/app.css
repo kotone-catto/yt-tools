@@ -760,3 +760,11 @@ svg.line .today{stroke:var(--mute);stroke-width:1;stroke-dasharray:2 4}
   html:root{--gshadow:0 4px 12px light-dark(rgba(30,40,90,.12),rgba(0,0,0,.45));--glow:0 0 0 transparent}
   .panel .card,.panel .tile,.card .tile,.card .card,.tiles .tile,.minis div{--gshadow:0 2px 7px light-dark(rgba(30,40,90,.12),rgba(0,0,0,.4))}
 }
+/* projections preview near the top of a channel result */
+.proj-peek{margin:16px 0 4px;padding:16px 18px}.proj-peek:empty{display:none}
+.proj-peek .an-head{margin-bottom:10px}
+.peek-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:8px}
+.peek-row>div{background:var(--card);border-radius:16px;padding:10px 12px;min-width:0}
+.peek-row b{display:block;font-size:22px;letter-spacing:-.02em}.peek-row span{display:block;font-size:13px}.peek-row small{color:var(--mute);font-size:12px}
+.peek-more{margin-top:12px;border-radius:999px}
+@media(max-width:560px){.proj-peek{padding:14px}.peek-row{grid-template-columns:minmax(0,1fr)}.peek-more{width:100%}}

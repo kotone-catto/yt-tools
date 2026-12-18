@@ -386,6 +386,32 @@ function projectionHtml(d, h, key = 's') {
     ${miles}
     <p class="muted"><span class="pill ${pace.kind === 'measured' ? 'monetized' : 'unknown'}">${pace.kind === 'measured' ? 'Measured pace' : 'Estimated pace'}</span> ${how} Projections assume the current pace continues; one big video (or a quiet spell) changes them a lot, so the further out, the rougher.</p>`;
 }
+// A short preview of the projections near the top of a channel result, linking to the full tab.
+function projPeekHtml(d, h) {
+  const pace = channelPace(d, h), st = d.stats;
+  if (!pace || st.subscribers == null || pace.subs == null) return '';
+  const u = pace.kind === 'measured' ? 0.2 : 0.45, yr = 365;
+  const subs = Math.max(0, Math.round(st.subscribers + pace.subs * yr));
+  const lo = Math.max(0, Math.round(st.subscribers + pace.subs * yr * (pace.subs >= 0 ? 1 - u : 1 + u))), hi = Math.max(0, Math.round(st.subscribers + pace.subs * yr * (pace.subs >= 0 ? 1 + u : 1 - u)));
+  const views = st.views != null ? Math.round(st.views + pace.views * yr) : null;
+  const next = pace.subs > 0.01 ? MILESTONES.find((m) => m > st.subscribers) : null;
+  const days = next ? (next - st.subscribers) / pace.subs : null;
+  const when = days == null ? '' : days < 45 ? `in about ${Math.max(1, Math.round(days))} days` : days < 548 ? `in about ${Math.round(days / 30.4)} months` : days < 20 * 365 ? `in about ${(days / 365).toFixed(1)} years` : '';
+  const dateIn = (n) => new Date(Date.now() + n * DAY_MS).toLocaleDateString([], { month: 'short', year: 'numeric' });
+  return `<div class="an-head"><h2>Where it’s heading</h2><span class="pill ${pace.kind === 'measured' ? 'monetized' : 'unknown'}">${pace.kind === 'measured' ? 'Measured pace' : 'Estimated pace'}</span></div>
+    <div class="peek-row">
+      <div><b>${pcompact(subs)}</b><span>subscribers in a year</span><small>${pcompact(lo)}–${pcompact(hi)} · ${dateIn(yr)}</small></div>
+      ${views != null ? `<div><b>${pcompact(views)}</b><span>total views in a year</span><small>+${pcompact(Math.round(pace.views * yr))} from today</small></div>` : ''}
+      <div>${next && when ? `<b>${pcompact(next)}</b><span>subscribers ${when}</span><small>${dateIn(days)}</small>` : `<b>${pace.subs < -0.01 ? 'Shrinking' : 'Flat'}</b><span>subscriber count lately</span><small>${pace.subs < -0.01 ? `about −${pcompact(Math.round(-pace.subs * 30))} a month` : 'no milestone in sight'}</small>`}</div>
+    </div>
+    <button type="button" class="copy peek-more" data-act="projections">See full projections</button>`;
+}
+function fillProjPeek(d) {
+  const box = $('proj-peek'); if (!box) return;
+  box.innerHTML = projPeekHtml(d, null);
+  // Upgrade to the measured pace once the saved history arrives.
+  api('/api/history', { url: d.channel.url }).then((h) => { growth = h; const b = $('proj-peek'); if (b) b.innerHTML = projPeekHtml(d, h); }).catch(() => {});
+}
 async function loadProjection(d) {
   const body = document.querySelector('.analytics[data-an="channel"] .an-body'); if (!body) return;
   let h = growth && growth.id === d.channel.id ? growth : null;
@@ -521,6 +547,7 @@ function channelHtml(d) {
       <div class="tile"><b>${vphFmt(m.medianVphShort)}</b><span>Usual views an hour, Shorts</span></div>
       <div class="tile"><b>${vphFmt(m.recentVph)}</b><span>Views an hour on this month’s uploads</span></div>
     </div>
+    <div class="card proj-peek" id="proj-peek"></div>
     <div class="cols">
       <div><h2>Estimated earnings, last 30 days</h2>${earn}</div>
       <div><h2>Why we think so</h2><ul class="ev">${mon.evidence.map((x) => `<li class="w-${esc(x.weight)}"><span>${esc(x.label)}${WEIGHT[x.weight] ? `<span class="wt">${WEIGHT[x.weight]}</span>` : ''}</span><em>${esc(x.value)}</em></li>`).join('')}</ul>
@@ -623,6 +650,7 @@ $('check-form').addEventListener('submit', async (ev) => {
       const d = await api('/api/channel', { url: link });
       lastChannelLink = link;
       $('check-out').innerHTML = channelHtml(d);
+      fillProjPeek(d);
     }
   });
 });
@@ -630,6 +658,7 @@ $('check-out').addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]');
   if (!b) return;
   if (b.dataset.act === 'compare') { $('cmp-1').value = lastChannelLink; go('compare'); $('cmp-2').focus(); }
+  if (b.dataset.act === 'projections') { const t = document.querySelector('.analytics[data-an="channel"] [data-pane="future"]'); if (t) { t.click(); t.closest('.analytics').scrollIntoView({ behavior: 'smooth', block: 'start' }); } }
   if (b.dataset.act === 'lab') { $('fill-url').value = lastChannelLink; go('thumbnails'); $('fill-form').requestSubmit(); }
   if (b.dataset.act === 'whole') { $('check-url').value = lastChannelLink; $('check-form').requestSubmit(); return; }
   if (b.dataset.act === 'deep') { $('video-url').value = lastVideo?.link || ''; go('video'); $('video-form').requestSubmit(); return; }
