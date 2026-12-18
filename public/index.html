@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Roboto:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/app.css">
-<script>try{const t=localStorage.getItem('ytt-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;}catch{}try{const g=localStorage.getItem('ytt-glass');document.documentElement.dataset.glass=['clear','frosted','tinted','solid'].includes(g)?g:matchMedia('(prefers-reduced-transparency: reduce)').matches?'solid':'liquid'}catch{document.documentElement.dataset.glass='liquid'}</script>
+<script>try{const t=localStorage.getItem('ytt-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;}catch{}try{const g=localStorage.getItem('ytt-glass');document.documentElement.dataset.glass=['liquid','frosted','tinted','solid'].includes(g)?g:matchMedia('(prefers-reduced-transparency: reduce)').matches?'solid':'clear'}catch{document.documentElement.dataset.glass='clear'}</script>
 </head>
 <body>
 <header class="top">
@@ -28,7 +28,7 @@
     </nav>
     <div class="prefs">
       <label class="glass-pick">
-        <select id="glass-style" aria-label="Glass style"><option value="liquid">Liquid</option><option value="clear">Clear</option><option value="frosted">Frosted</option><option value="tinted">Tinted</option><option value="solid">Solid</option></select>
+        <select id="glass-style" aria-label="Glass style"><option value="clear">Clear</option><option value="liquid">Liquid</option><option value="frosted">Frosted</option><option value="tinted">Tinted</option><option value="solid">Solid</option></select>
       </label>
       <div class="mode" role="group" aria-label="Light or dark mode">
         <button type="button" data-mode-set="light">Light</button>

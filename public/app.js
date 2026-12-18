@@ -1828,16 +1828,16 @@ const liquid = (() => {
   };
 })();
 
-// Glass style: Liquid (default), Clear, Frosted, Tinted or Solid. Remembered only in this browser.
+// Glass style: Clear (default), Liquid, Frosted, Tinted or Solid. Remembered only in this browser.
 { const pick = $('glass-style');
-  pick.value = document.documentElement.dataset.glass || 'liquid';
+  pick.value = document.documentElement.dataset.glass || 'clear';
   if (pick.value === 'liquid') liquid.start();
   const use = (g) => { pick.value = g; document.documentElement.dataset.glass = g; g === 'liquid' ? liquid.start() : liquid.stop(); };
   pick.addEventListener('change', () => {
     const g = pick.value;
     use(g);
     // Picking Liquid by hand means "keep it", even on a device where it was switched off for being slow.
-    try { g === 'liquid' ? localStorage.setItem('ytt-glass-keep', '1') : localStorage.removeItem('ytt-glass-keep'); g === 'liquid' ? localStorage.removeItem('ytt-glass') : localStorage.setItem('ytt-glass', g); } catch {}
+    try { g === 'liquid' ? localStorage.setItem('ytt-glass-keep', '1') : localStorage.removeItem('ytt-glass-keep'); g === 'clear' ? localStorage.removeItem('ytt-glass') : localStorage.setItem('ytt-glass', g); /* Clear is the default, so it isn't stored */ } catch {}
   });
   // Lag guard: watch the frame rate while the visitor scrolls. If Liquid can't stay smooth on this device,
   // switch to Clear (looks almost the same, much lighter) and remember it for this browser only.
