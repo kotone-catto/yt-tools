@@ -781,3 +781,12 @@ svg.line .today{stroke:var(--mute);stroke-width:1;stroke-dasharray:2 4}
   html body .top,html body .ask,html body .grid-in,html body #o-form,html body .panel,html body .card,html body .ctr,html body .lab .slots,html body .lab .fields,html body .calc .fields,html body .scroll:has(table),html body .bars>div,html body .vhead,html body .foot,html body .tile,html body .chip,html body .acts button,html body .ex button{border:1px solid light-dark(rgba(255,255,255,.85),rgba(255,255,255,.13))!important}
   html body .tile,html body .chip,html body .acts button,html body .ex button,html body .minis div,html body .peek-row>div,html body .copy{box-shadow:0 1px 3px light-dark(rgba(30,40,90,.14),rgba(0,0,0,.45))!important}
 }
+/* Firefox only: pop-up sheets (search results, outlier analysis). Blurring the whole page behind them, and the
+   sheet itself, made Firefox redraw both blurs on every hover (~15 fps). Here: a plain dim backdrop, a near-solid
+   sheet, and hover colours that change instantly instead of fading through a filter. */
+@supports (-moz-appearance:none){
+  html body .pk-back{-webkit-backdrop-filter:none;backdrop-filter:none;background:light-dark(rgba(20,20,30,.42),rgba(0,0,0,.66))}
+  html body .pk-sheet{-webkit-backdrop-filter:none!important;backdrop-filter:none!important;background:light-dark(#f4f5f9,#1e1e24)!important}
+  html body .picker button{transition:none}
+  html body .picker button:hover{filter:none}
+}
