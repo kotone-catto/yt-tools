@@ -1828,8 +1828,11 @@ const liquid = (() => {
   };
 })();
 
-// Glass style: Clear (default), Liquid, Frosted, Tinted or Solid. Remembered only in this browser.
+// Glass style: Clear (default), Frosted, Tinted or Solid. Remembered only in this browser.
+// Liquid is switched off for now: to bring it back, add <option value="liquid">Liquid</option> to #glass-style
+// and 'liquid' to the allowed list in index.html's head script. Its code below is kept as is.
 { const pick = $('glass-style');
+  try { if (localStorage.getItem('ytt-glass') === 'liquid') localStorage.removeItem('ytt-glass'); } catch {}
   pick.value = document.documentElement.dataset.glass || 'clear';
   if (pick.value === 'liquid') liquid.start();
   const use = (g) => { pick.value = g; document.documentElement.dataset.glass = g; g === 'liquid' ? liquid.start() : liquid.stop(); };
