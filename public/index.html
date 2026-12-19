@@ -177,10 +177,19 @@
   </div>
 
   <div class="card kit" id="kit-seo">
+    <form class="ask seo-fill" id="seo-fill">
+      <input id="seo-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Already published? Paste the video link or search its title" aria-label="Video link or title">
+      <button type="submit">Check my video</button>
+    </form>
+    <div id="seo-from" aria-live="polite"></div>
     <div class="kit-grid">
       <div class="fields">
         <label>Main keyword (what people would search)<input id="seo-kw" type="text" placeholder="e.g. budget camera"></label>
-        <label>Title<input id="seo-title" type="text" maxlength="100" placeholder="Your video title"></label>
+        <label>Title A<input id="seo-title" type="text" maxlength="100" placeholder="Your video title"></label>
+        <details class="abt" id="seo-abt"><summary>Testing other titles? Add Title B and C</summary>
+          <label>Title B<input id="seo-title-b" type="text" maxlength="100" placeholder="Another title idea (optional)"></label>
+          <label>Title C<input id="seo-title-c" type="text" maxlength="100" placeholder="A third idea (optional)"></label>
+        </details>
         <label>Description<textarea id="seo-desc" rows="7" placeholder="Paste your description"></textarea></label>
         <label>Tags (separate with commas)<textarea id="seo-tags" rows="3" placeholder="budget camera, best cheap camera, …"></textarea></label>
       </div>

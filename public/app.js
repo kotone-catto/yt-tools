@@ -1336,11 +1336,44 @@ function seo() {
   const tags = $('seo-tags').value.split(',').map((t) => t.trim()).filter(Boolean);
   const { c, score } = seoChecks(kwd, title, desc, tags);
   const grade = score >= 85 ? 'Ready to publish' : score >= 60 ? 'Nearly there' : 'Needs work';
+  // A/B/C title test: each title gets the full SEO score (with the same description and tags) and a click score.
+  const variants = [['A', title], ['B', $('seo-title-b').value.trim()], ['C', $('seo-title-c').value.trim()]].filter(([, t]) => t);
+  let test = '';
+  if (variants.length > 1) {
+    const rows = variants.map(([L, t]) => { const sc = seoChecks(kwd, t, desc, tags).score, ck = titleScore(t, kwd).total; return { L, t, sc, ck, all: Math.round((sc + ck) / 2) }; });
+    const best = Math.max(...rows.map((r) => r.all));
+    test = `<h3>Title test</h3><div class="abt-rows">${rows.map((r) => `<div class="abt-row ${r.all === best ? 'abt-best' : ''}">
+        <b class="abt-l">${r.L}</b><div class="abt-t"><span>${esc(r.t)}</span><small>SEO ${r.sc} · click appeal ${r.ck}</small></div>
+        <div class="abt-s"><b>${r.all}</b>${r.all === best ? '<small>best</small>' : ''}</div></div>`).join('')}</div>
+      <p class="muted">Overall = SEO score (with this description and tags) and click appeal, averaged. Only real viewers can settle it: YouTube Studio’s Test &amp; Compare shows each title to different people.</p>`;
+  }
   $('seo-out').innerHTML = `<div class="score-ring" style="--p:${score}"><b>${score}</b><span>${grade}</span></div>
+    ${variants.length > 1 ? '<p class="muted" style="text-align:center;margin-top:-6px">Score for Title A</p>' : ''}
     <ul class="checks">${c.map((x) => `<li class="${x.ok ? 'ok' : 'no'}"><span>${x.ok ? '✓' : '!'}</span><div><b>${esc(x.text)}</b>${x.ok ? '' : `<small>${esc(x.tip)}</small>`}</div></li>`).join('')}</ul>
+    ${test}
     ${title ? `<h3>How the title shows in search</h3><p class="serp">${esc(title.length > 70 ? title.slice(0, 67) + '…' : title)}</p>` : ''}`;
 }
-for (const id of ['seo-kw', 'seo-title', 'seo-desc', 'seo-tags']) $(id).addEventListener('input', seo);
+for (const id of ['seo-kw', 'seo-title', 'seo-title-b', 'seo-title-c', 'seo-desc', 'seo-tags']) $(id).addEventListener('input', seo);
+// Check a video that's already published: fill everything in from its link and score it.
+// The main keyword is a guess: the longest tag that also appears in the title, else the first tag.
+$('seo-fill').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const link = await resolveQuery($('seo-url'), 'video');
+  if (!link) return;
+  busy($('seo-fill'), $('seo-from'), 'Getting the video’s title, description and tags…', async () => {
+    const d = await api('/api/video', { url: link });
+    const v = d.video, tl = v.title.toLowerCase();
+    const inTitle = v.tags.filter((t) => tl.includes(t.toLowerCase())).sort((a, b) => b.length - a.length);
+    const kw = (inTitle[0] || v.tags[0] || '').toLowerCase();
+    $('seo-kw').value = kw; $('seo-title').value = v.title; $('seo-desc').value = v.description.text || ''; $('seo-tags').value = v.tags.join(', ');
+    $('seo-title-b').value = ''; $('seo-title-c').value = '';
+    seo();
+    $('seo-from').innerHTML = `<div class="note seo-src">${img(v.thumb, '')}<div><b>Filled in from “${esc(v.title)}”</b>
+      <small>${esc(d.channel.name)} · ${ago(v.published)} · ${compact(d.stats.views)} views. ${kw ? `Main keyword guessed from its tags: “${esc(kw)}” (change it if that’s not right).` : 'It has no tags, so type the main keyword yourself.'}
+      Running a title test in YouTube Studio? YouTube only shares the title most viewers see, so that’s Title A; add your other test titles as B and C.</small></div></div>`;
+    $('seo-abt').open = true;
+  });
+});
 
 // Chapters: YouTube needs the first at 0:00, at least 3, in order, each at least 10 seconds long.
 const toSec = (t) => t.split(':').reduce((a, n) => a * 60 + Number(n), 0);
