@@ -1067,6 +1067,62 @@ function titleScore(title, kwd = '') {
   return { total: t ? total : 0, parts };
 }
 
+// ---------- suggested title edits ----------
+// Concrete rewrites that only rearrange or trim what's already there (no made-up claims), each re-scored;
+// only the ones that actually score higher are offered.
+const titleCase = (w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+function titleEdits(title, kwd = '', combine = false) {
+  const t = title.trim(); if (!t) return [];
+  const k = kwd.trim(), kl = k.toLowerCase(), base = titleScore(t, k).total, out = new Map();
+  const add = (why, x) => { x = x.replace(/\s{2,}/g, ' ').replace(/\s+([,:!?)])/g, '$1').trim(); if (x && x !== t && !out.has(x)) out.set(x, why); };
+  // 1. keyword to the front
+  if (kl) {
+    const at = t.toLowerCase().indexOf(kl);
+    const K = at > -1 ? t.slice(at, at + k.length) : k.replace(/\S+/g, titleCase);
+    const rest = at > -1 ? (t.slice(0, at) + t.slice(at + k.length)).replace(/^[\s,:|–-]+|[\s,:|–-]+$/g, '') : t;
+    if (at === -1 || at >= 20) add(at === -1 ? 'Adds your keyword at the start' : 'Moves your keyword to the start', `${K.charAt(0).toUpperCase() + K.slice(1)}: ${rest.charAt(0).toUpperCase() + rest.slice(1)}`);
+  }
+  // 2. too long: drop a trailing part after a separator, else cut at a word near 60 characters
+  if ([...t].length > 60) {
+    const parts = t.split(/\s[|–-]\s|\s\/\/\s/);
+    if (parts.length > 1 && parts[0].length >= 20) add('Drops the last part so it fits on a phone', parts[0]);
+    const noBr = t.replace(/\s*[([][^)\]]*[)\]]\s*$/, '');
+    if (noBr !== t && noBr.length >= 20) add('Drops the bracket at the end so it fits', noBr);
+    // cut at a word before 58 characters, never ending on a small word ("my", "and", "to"…)
+    let cut = t.slice(0, 58); cut = cut.slice(0, cut.lastIndexOf(' '));
+    while (/\s(a|an|the|and|or|of|to|in|on|for|with|my|your|i|is|at|by|from|so|you|it|this|that)$/i.test(cut) || /[\s,:;|–-]$/.test(cut)) cut = cut.replace(/(\s\S+|[\s,:;|–-])$/, '');
+    if (cut.length >= 20) add('Shortens it to fit on a phone', cut);
+  }
+  // 3. shouting: one capital word at most, and no !!! / ???
+  const words = t.split(/\s+/), caps = words.filter((w) => w.length > 2 && w === w.toUpperCase() && /[A-Z]/.test(w));
+  if (caps.length > 1 || /[!?]{2,}/.test(t)) {
+    const allCaps = (w) => w.length > 1 && w === w.toUpperCase() && /[A-Z]/.test(w);
+    add('Calms the capitals and punctuation', words.map((w) => (allCaps(w) ? titleCase(w) : w)).join(' ').replace(/([!?])[!?]+/g, '$1'));
+  }
+  let list = [...out].map(([x, why]) => ({ title: x, why, score: titleScore(x, k).total })).filter((e) => e.score > base);
+  // Also offer every helpful fix applied together, when more than one helps.
+  if (!combine && list.length) {
+    let cur = t, steps = 0;
+    for (let i = 0; i < 3; i++) { const nx = titleEdits(cur, k, true).sort((a, b) => b.score - a.score)[0]; if (!nx) break; cur = nx.title; steps++; }
+    if (steps > 1 && !list.some((e) => e.title === cur)) list.push({ title: cur, why: 'All the fixes together', score: titleScore(cur, k).total });
+  }
+  return list.sort((a, b) => b.score - a.score).slice(0, 3).map((e) => ({ ...e, gain: e.score - base }));
+}
+// The edit list shown under a title; data-use-title + data-target say which field "Use this" fills.
+function editsHtml(title, kwd, target) {
+  const ed = titleEdits(title, kwd);
+  const ideas = titleScore(title, kwd).parts.filter((p) => p.s < 80 && ['Has a number', 'Strong words', 'Sparks curiosity'].includes(p.name)).map((p) => p.tip);
+  if (!ed.length && !ideas.length) return '';
+  return `<div class="edits">${ed.length ? `<b>Suggested edits</b>${ed.map((e) => `<div class="edit"><div><span>${esc(e.title)}</span><small>${esc(e.why)} · <b>+${e.gain}</b></small></div><button type="button" class="copy" data-use-title="${esc(e.title)}" data-target="${esc(target)}">Use this</button></div>`).join('')}` : ''}
+    ${ideas.length ? `<b>Ideas to try</b><ul>${ideas.slice(0, 2).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>`;
+}
+// "Use this": put the edit into the field it came from and re-score.
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-use-title]'); if (!b) return;
+  const f = document.querySelector(b.dataset.target); if (!f) return;
+  f.value = b.dataset.useTitle; f.dispatchEvent(new Event('input', { bubbles: true }));
+});
+
 // ---------- thumbnail score (read from the image itself) ----------
 // Image traits that matter at YouTube sizes: brightness, contrast, colour, clutter, standing out
 // from the videos around it, and resemblance to the best-performing thumbnails nearby.
@@ -1227,6 +1283,7 @@ function titlesCompare() {
       <h3>Title ${x.L}</h3><p class="serp">${esc(x.t)}</p>
       <div class="score-ring sm" style="--p:${x.r.total}"><b>${x.r.total}</b><span>title score</span></div>
       <ul class="checks">${x.r.parts.map((p) => `<li class="${p.s >= 80 ? 'ok' : 'no'}"><span>${p.s >= 80 ? '✓' : '!'}</span><div><b>${esc(p.name)}</b>${p.s >= 80 ? '' : `<small>${esc(p.tip)}</small>`}</div></li>`).join('')}</ul>
+      ${editsHtml(x.t, k, '#tc-' + ('ABCD'.indexOf(x.L) + 1))}
     </div>`).join('')}</div>
     <p class="muted">Scored on what’s known to help titles get clicked. It can’t predict real results; YouTube Studio’s Test &amp; Compare can.</p>`;
 }
@@ -1344,14 +1401,15 @@ function seo() {
     const best = Math.max(...rows.map((r) => r.all));
     test = `<h3>Title test</h3><div class="abt-rows">${rows.map((r) => `<div class="abt-row ${r.all === best ? 'abt-best' : ''}">
         <b class="abt-l">${r.L}</b><div class="abt-t"><span>${esc(r.t)}</span><small>SEO ${r.sc} · click appeal ${r.ck}</small></div>
-        <div class="abt-s"><b>${r.all}</b>${r.all === best ? '<small>best</small>' : ''}</div></div>`).join('')}</div>
+        <div class="abt-s"><b>${r.all}</b>${r.all === best ? '<small>best</small>' : ''}</div>${editsHtml(r.t, kwd, r.L === 'A' ? '#seo-title' : r.L === 'B' ? '#seo-title-b' : '#seo-title-c')}</div>`).join('')}</div>
       <p class="muted">Overall = SEO score (with this description and tags) and click appeal, averaged. Only real viewers can settle it: YouTube Studio’s Test &amp; Compare shows each title to different people.</p>`;
   }
   $('seo-out').innerHTML = `<div class="score-ring" style="--p:${score}"><b>${score}</b><span>${grade}</span></div>
     ${variants.length > 1 ? '<p class="muted" style="text-align:center;margin-top:-6px">Score for Title A</p>' : ''}
     <ul class="checks">${c.map((x) => `<li class="${x.ok ? 'ok' : 'no'}"><span>${x.ok ? '✓' : '!'}</span><div><b>${esc(x.text)}</b>${x.ok ? '' : `<small>${esc(x.tip)}</small>`}</div></li>`).join('')}</ul>
     ${test}
-    ${title ? `<h3>How the title shows in search</h3><p class="serp">${esc(title.length > 70 ? title.slice(0, 67) + '…' : title)}</p>` : ''}`;
+    ${title ? `<h3>How the title shows in search</h3><p class="serp">${esc(title.length > 70 ? title.slice(0, 67) + '…' : title)}</p>` : ''}
+    ${title && variants.length < 2 ? editsHtml(title, kwd, '#seo-title') : ''}`;
 }
 for (const id of ['seo-kw', 'seo-title', 'seo-title-b', 'seo-title-c', 'seo-desc', 'seo-tags']) $(id).addEventListener('input', seo);
 // Check a video that's already published: fill everything in from its link and score it.
@@ -1589,16 +1647,16 @@ async function drawScores() {
   }));
   if (run !== scoreRun) return;
   const best = Math.max(...res.map((r) => r.pkg));
-  const weakest = (parts) => parts.filter((p) => p.s < 80).sort((a, b) => a.s - b.s)[0];
   $('scores').innerHTML = `<div class="an-head"><h2>Scores</h2><span class="muted">${lab.rivals.length ? `Compared with the ${Math.min(12, lab.rivals.length)} real videos around yours` : 'Load real videos to compare against the feed'}</span></div>
     <div class="cmp-cards">${res.map((r) => {
-      const tipT = r.th && weakest(r.th.parts), tipTi = weakest(r.ti.parts);
       return `<div class="card kwc ${r.pkg === best && res.length > 1 ? 'winner' : ''}">${r.pkg === best && res.length > 1 ? '<span class="win">Best package</span>' : ''}
         <h3>${'ABC'[r.i]} · thumbnail + title</h3>
         <div class="score-ring sm" style="--p:${r.pkg}"><b>${r.pkg}</b><span>overall</span></div>
         <div class="minis"><div><b>${r.th ? r.th.total : '—'}</b><span>thumbnail</span></div><div><b>${r.ti.total}</b><span>title</span></div></div>
         ${r.th ? hbars(r.th.parts.map((p) => ({ name: p.name, value: p.s })), (n) => String(n)) : '<p class="muted">Couldn’t read this image.</p>'}
-        ${[tipT && tipT.tip, tipTi && tipTi.tip, ...r.notes].filter(Boolean).slice(0, 3).map((t) => `<p class="note">${esc(t)}</p>`).join('')}
+        ${r.notes.map((t) => `<p class="note">${esc(t)}</p>`).join('')}
+        ${r.th && r.th.parts.some((p) => p.s < 70) ? `<div class="edits"><b>Thumbnail edits</b><ul>${r.th.parts.filter((p) => p.s < 70).sort((a, b) => a.s - b.s).slice(0, 3).map((p) => `<li><b>${esc(p.name)}</b> (${p.s}): ${esc(p.tip)}</li>`).join('')}</ul></div>` : ''}
+        ${editsHtml(r.title, v('t-kw'), r.i === 0 && !lab.variants[0].title ? '#t-title' : `[data-title="${r.i}"]`)}
       </div>`; }).join('')}</div>
     <p class="muted">An estimate from the image and the words, not real click data: only YouTube Studio’s Test &amp; Compare measures clicks.</p>`;
 }

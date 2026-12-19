@@ -805,3 +805,11 @@ details.abt[open] summary{margin-bottom:8px}details.abt label{display:block;marg
 .abt-t span{display:block;overflow-wrap:anywhere;font-weight:500}.abt-t small{color:var(--mute);font-size:12.5px}
 .abt-s{text-align:right}.abt-s b{display:block;font-size:22px;letter-spacing:-.02em}.abt-s small{color:var(--accent);font-weight:700;font-size:12px}
 @media(max-width:560px){.seo-src{grid-template-columns:90px minmax(0,1fr)}}
+/* suggested title edits and thumbnail edits */
+.edits{grid-column:1/-1;margin-top:10px;display:grid;gap:6px;text-align:left}
+.edits>b{font-size:12.5px;color:var(--mute);font-weight:600;margin-top:4px}
+.edits ul{margin:0;padding-left:18px;font-size:13.5px;display:grid;gap:4px}
+.edit{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;background:var(--card);border-radius:12px;padding:8px 10px}
+.edit span{display:block;overflow-wrap:anywhere;font-size:14px}.edit small{color:var(--mute);font-size:12px}.edit small b{color:#28a745}
+.edit .copy{min-height:34px;padding:0 12px;font-size:13px}
+@media(max-width:560px){.edit{grid-template-columns:1fr}.edit .copy{justify-self:start}}
