@@ -235,7 +235,9 @@ test('video-level verdicts', async () => {
   const ch = (verdict, confidence = 'Proven') => ({ verdict, monetization: { confidence } });
   const base = { isShort: false, duration: 600, madeForKids: false, licensed: true };
   assert.equal(videoMonetization({ ...base, ads: { ads: true }, channel: ch('monetized') }).verdict, 'monetized');
-  assert.equal(videoMonetization({ ...base, ads: { ads: false }, channel: ch('monetized') }).verdict, 'unlikely');
+  // seeing no ads doesn't overrule a monetized channel (automated checks often get pages without ads)
+  assert.equal(videoMonetization({ ...base, ads: { ads: false }, channel: ch('monetized') }).verdict, 'likely');
+  assert.equal(videoMonetization({ ...base, ads: { ads: false }, channel: ch('unknown') }).verdict, 'unlikely');
   assert.equal(videoMonetization({ ...base, ads: null, channel: ch('monetized') }).verdict, 'likely');
   const nm = videoMonetization({ ...base, ads: { ads: true }, channel: ch('not_monetized') });
   assert.equal(nm.verdict, 'not_monetized'); assert.match(nm.notes[0], /YouTube keeps/);

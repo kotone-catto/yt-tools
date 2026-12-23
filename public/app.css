@@ -821,3 +821,12 @@ details.abt[open] summary{margin-bottom:8px}details.abt label{display:block;marg
 a.tile.best-up{text-decoration:none;color:inherit}
 @media(max-width:560px){.period-bar{display:block}.period-bar>span{display:block;margin-bottom:6px}
   #ch-period{display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;border-radius:20px}#ch-period button{white-space:nowrap;padding:6px 4px!important;font-size:13px}}
+/* search inside a channel */
+.ch-search{margin-top:16px}
+.cs-bar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-bottom:12px}.cs-bar select{width:auto}
+.cs-list{margin-top:8px}.cs-list mark{background:light-dark(rgba(255,204,0,.45),rgba(255,214,10,.35));color:inherit;border-radius:3px;padding:0 1px}
+.cs-where{font-size:12px}
+.cs-more{margin-top:10px}
+.cs-older{margin-top:12px}.cs-older .copy{margin:0 6px;min-height:34px;padding:0 12px;font-size:13px}
+b.good{color:#28a745}b.bad{color:#e5383b}
+@media(max-width:560px){.cs-bar{grid-template-columns:1fr}.cs-bar select{width:100%}}

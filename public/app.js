@@ -603,11 +603,82 @@ async function setPeriod(P) {
   chan.period = P; renderPeriod();
   if (periodCovered(chan.d, P) || chan.loading) return;
   const d = chan.d; chan.loading = true;
-  try { const deep = await api('/api/uploads', { url: d.channel.url }); if (chan?.d === d) { chan.deep = deep; renderPeriod(); } }
+  try { const deep = await api('/api/uploads', { url: d.channel.url }); if (chan?.d === d) { chan.deep = deep; renderPeriod(); csRender(); } }
   catch (err) { if (chan?.d === d && $('ch-tiles')) $('ch-tiles').insertAdjacentHTML('afterbegin', `<div class="err">${esc(err.message)}</div>`); }
   finally { if (chan?.d === d) chan.loading = false; }
 }
 document.addEventListener('click', (e) => { const b = e.target.closest('#ch-period [data-period]'); if (b) setPeriod(b.dataset.period); });
+
+// ---------- search inside one channel ----------
+// Matches titles, tags and the start of descriptions across the channel's newest 500 uploads (the same list
+// the longer analytics periods use). Older videos can be searched with YouTube's own search, on request.
+const fold = (x) => String(x || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+const reEsc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function markWords(text, words) {
+  let h = esc(text); if (!words.length) return h;
+  const re = new RegExp('(' + words.map((w) => reEsc(esc(w))).join('|') + ')', 'gi');
+  return h.replace(re, '<mark>$1</mark>');
+}
+let csTimer = null, csOlder = null;
+function csMatches(vids, q) {
+  const phrase = fold(q).trim(), words = phrase.split(/\s+/).filter((w) => w.length > 1 || /\d/.test(w));
+  if (!words.length) return [];
+  return vids.map((v) => {
+    const t = fold(v.title), tg = fold((v.tags || []).join(' | ')), ds = fold(v.desc);
+    const all = t + ' ' + tg + ' ' + ds;
+    if (!words.every((w) => all.includes(w))) return null;
+    const where = [t.includes(phrase) || words.every((w) => t.includes(w)) ? 'title' : null, words.some((w) => tg.includes(w)) ? 'tags' : null, words.some((w) => ds.includes(w)) ? 'description' : null].filter(Boolean);
+    return { v, where, rel: (t.includes(phrase) ? 4 : 0) + (where.includes('title') ? 3 : 0) + (where.includes('tags') ? 2 : 0) + (where.includes('description') ? 1 : 0) };
+  }).filter(Boolean);
+}
+function csRender() {
+  const out = $('cs-out'); if (!out || !chan) return;
+  const q = $('cs-q').value.trim(), d = chan.d;
+  if (!q) { out.innerHTML = '<p class="muted">Find every video this channel made about a topic, and how that topic does for them.</p>'; return; }
+  if (!chan.deep?.videos?.[0] || !('tags' in chan.deep.videos[0])) { out.innerHTML = '<p class="wait">Reading this channel’s uploads…</p>'; return; }
+  const src = chan.deep.videos, ids = new Set(src.map((v) => v.id));
+  const older = csOlder && csOlder.q === fold(q) ? csOlder.videos.filter((v) => !ids.has(v.id)).map((v) => ({ ...v, older: true })) : [];
+  const words = fold(q).split(/\s+/).filter(Boolean);
+  let m = csMatches(src.concat(older), q);
+  const usual = (v) => (v.isShort ? d.summary.medianViewsShort : d.summary.medianViewsLong) || null;
+  m.forEach((x) => { const u = usual(x.v); x.mult = u ? x.v.views / u : null; });
+  const sort = $('cs-sort').value;
+  m.sort(sort === 'new' ? (a, b) => a.v.ageDays - b.v.ageDays : sort === 'x' ? (a, b) => (b.mult ?? -1) - (a.mult ?? -1) : (a, b) => b.v.views - a.v.views);
+  const more = d.stats.videos > src.length && !(csOlder && csOlder.q === fold(q));
+  const olderBtn = more ? `<p class="muted cs-older">Searched the newest ${src.length} of ${full(d.stats.videos)} uploads. <button type="button" class="copy" data-cs-older>Also search older videos</button> <small>(YouTube search, uses about 1% of today’s lookups)</small></p>` : '';
+  if (!m.length) { out.innerHTML = `<p class="note">No videos about “${esc(q)}” in the ${full(src.length + older.length)} uploads searched.</p>${olderBtn}`; return; }
+  const settled = m.filter((x) => x.v.ageDays >= 3 && x.mult != null), mid = median(settled.map((x) => x.mult));
+  const L = m.filter((x) => !x.v.isShort).length, S = m.length - L, tv = m.reduce((t, x) => t + x.v.views, 0);
+  const verdict = mid == null ? '' : mid >= 1.3 ? `<b class="good">This topic does well for them:</b> about ${mid.toFixed(1)}× their usual views.` : mid <= 0.75 ? `<b class="bad">This topic does worse than usual:</b> about ${mid.toFixed(1)}× their usual views.` : `This topic does about as well as their other videos (${mid.toFixed(1)}× usual).`;
+  const shown = m.slice(0, chan.csShow || 40);
+  out.innerHTML = `<div class="minis"><div><b>${m.length}</b><span>video${m.length === 1 ? '' : 's'} (${L} long · ${S} Shorts)</span></div><div><b>${compact(tv)}</b><span>views in total</span></div><div><b>${compact(median(m.map((x) => x.v.views)))}</b><span>usual views on these</span></div></div>
+    ${verdict ? `<p class="note">${verdict}</p>` : ''}
+    <div class="vids cs-list">${shown.map(({ v, where, mult }) => `<a class="vid" href="https://www.youtube.com/watch?v=${esc(v.id)}" target="_blank" rel="noopener">${img(v.thumb)}
+      <div><div class="t">${markWords(v.title, words)}</div>
+      <div class="muted">${compact(v.views)} views · ${ago(v.published)}${v.isShort ? '<span class="tag">Short</span>' : ''}${mult != null ? ` · <b>${mult.toFixed(1)}×</b> usual` : ''}${v.older ? ' · older video' : ''}</div>
+      <div class="muted cs-where">Found in ${where.join(', ')}</div></div></a>`).join('')}</div>
+    ${m.length > shown.length ? `<button type="button" class="ghost cs-more" data-cs-more>Show ${Math.min(40, m.length - shown.length)} more</button>` : ''}
+    ${olderBtn}`;
+}
+async function csSearch() {
+  if (!chan) return;
+  chan.csShow = 40; csRender();
+  if ($('cs-q').value.trim() && !(chan.deep?.videos?.[0] && 'tags' in chan.deep.videos[0]) && !chan.loading) {
+    const d = chan.d; chan.loading = true;
+    try { const deep = await api('/api/uploads', { url: d.channel.url }); if (chan?.d === d) { chan.deep = deep; csRender(); if (chan.period !== '30') renderPeriod(); } }
+    catch (err) { if (chan?.d === d) $('cs-out').innerHTML = `<div class="err">${esc(err.message)}</div>`; }
+    finally { if (chan?.d === d) chan.loading = false; }
+  }
+}
+document.addEventListener('input', (e) => { if (e.target.id === 'cs-q') { clearTimeout(csTimer); csTimer = setTimeout(csSearch, 250); } });
+document.addEventListener('change', (e) => { if (e.target.id === 'cs-sort') csRender(); });
+document.addEventListener('click', async (e) => {
+  if (e.target.closest('[data-cs-more]')) { chan.csShow = (chan.csShow || 40) + 40; csRender(); return; }
+  const b = e.target.closest('[data-cs-older]'); if (!b || !chan) return;
+  const q = $('cs-q').value.trim(); b.disabled = true; b.textContent = 'Searching…';
+  try { const r = await api('/api/chansearch', { url: chan.d.channel.url, q }); csOlder = { q: fold(q), videos: r.videos }; csRender(); }
+  catch (err) { b.disabled = false; b.textContent = 'Also search older videos'; b.insertAdjacentHTML('afterend', `<span class="err">${esc(err.message)}</span>`); }
+});
 
 function channelHtml(d) {
   const c = d.channel, s = d.stats, m = d.summary, e = d.earnings, mon = d.monetization;
@@ -641,6 +712,12 @@ function channelHtml(d) {
     </div>
     ${channelAudit(d)}
     <div id="ch-analytics">${channelAnalytics(periodData(d, '30'))}</div>
+    <div class="card ch-search" id="ch-search">
+      <div class="an-head"><h2>Search this channel’s videos</h2><span class="muted">Titles, tags and descriptions</span></div>
+      <div class="cs-bar"><input id="cs-q" type="search" autocomplete="off" placeholder="A word or topic, e.g. camera" aria-label="Search this channel’s videos">
+        <select id="cs-sort" aria-label="Sort"><option value="views">Most viewed</option><option value="new">Newest</option><option value="x">Best vs usual</option></select></div>
+      <div id="cs-out" aria-live="polite"><p class="muted">Find every video this channel made about a topic, and how that topic does for them.</p></div>
+    </div>
     <details><summary>Best days and times to upload, from this channel’s results</summary>${timing(d)}</details>
     <details><summary>Latest ${Math.min(12, d.videos.length)} uploads and how each did</summary><div class="vids">${vids || '<p class="muted">No public uploads.</p>'}</div>
       <p class="muted">“Usual” is the middle result of the last ${m.sample} uploads that are at least 3 days old, so one viral hit doesn’t throw it off. Views an hour are counted from when each video went up.</p></details>
@@ -690,6 +767,8 @@ document.addEventListener('click', async (e) => {
 });
 const DL_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>';
 
+// Short labels for one video's verdict (the same verdict the Monetization tab shows for a video link).
+const VIDEO_LABEL = { monetized: 'Monetized', likely: 'Probably monetized', unknown: 'Can’t tell', unlikely: 'Probably not monetized', not_monetized: 'Not monetized' };
 function videoMonHtml(d) {
   const v = d.video, m = d.monetization, c = d.channel, s = d.stats, e = d.earnings;
   const LV = { monetized: 'This video is monetized', likely: 'Probably monetized', unknown: 'Can’t tell', unlikely: 'Probably not monetized', not_monetized: 'Not monetized' };
@@ -714,7 +793,7 @@ function videoMonHtml(d) {
         ${m.notes.map((n) => `<p class="note">${esc(n)}</p>`).join('')}</div>
       <div><h2>Its channel</h2>
         <div class="who">${safeUrl(c.avatar) ? `<img src="${esc(c.avatar)}" alt="" referrerpolicy="no-referrer">` : ''}<div><a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.name)}</a><small>${c.stats.hidden ? 'subscribers hidden' : compact(c.stats.subscribers) + ' subscribers'}</small></div></div>
-        <p><span class="pill ${c.verdict}">${LABEL[c.verdict]}</span> <span class="muted">${esc(c.detail)}</span></p>
+        <p><span class="pill ${c.verdict}">Channel: ${LABEL[c.verdict]}</span> <span class="muted">${esc(c.detail)}</span></p>
         <div class="acts"><button type="button" data-act="whole">Check the whole channel</button><button type="button" data-act="deep">See full video details</button></div>
       </div>
     </div>
@@ -734,7 +813,7 @@ $('check-form').addEventListener('submit', async (ev) => {
     } else {
       const d = await api('/api/channel', { url: link });
       lastChannelLink = link;
-      chan = { d, deep: null, period: '30', loading: false };
+      chan = { d, deep: null, period: '30', loading: false }; csOlder = null;
       $('check-out').innerHTML = channelHtml(d);
       fillProjPeek(d);
     }
@@ -827,7 +906,7 @@ $('video-form').addEventListener('submit', async (ev) => {
       <div class="thumbcol"><a href="${esc(v.url)}" target="_blank" rel="noopener">${img(v.thumb, 'Thumbnail')}</a>${thumbDownload(v)}</div>
       <div>
         <h2>${esc(v.title)}</h2>
-        <p class="muted">${esc(c.name)} · <span class="pill ${c.verdict}">${LABEL[c.verdict]}</span> · ${ago(v.published)}${v.duration ? ' · ' + clock(v.duration) : ''}${v.isShort ? ' · Short' : ''}</p>
+        <p class="muted">${esc(c.name)} · ${d.monetization ? `<span class="pill ${d.monetization.verdict}">This video: ${VIDEO_LABEL[d.monetization.verdict]}</span> · <span class="ch-status">Channel: ${LABEL[c.verdict]}</span>` : `<span class="pill ${c.verdict}">Channel: ${LABEL[c.verdict]}</span>`} · ${ago(v.published)}${v.duration ? ' · ' + clock(v.duration) : ''}${v.isShort ? ' · Short' : ''}</p>
         ${p.multiple != null ? `<div class="big-x">${p.multiple}×</div><p>the views this channel usually gets on a ${kind} (${compact(p.channelMedian)}).${p.rank ? ` It’s their <b>#${p.rank} of ${p.of}</b> most-viewed recent ${kind}s.` : ''}</p>` : '<p class="muted">This channel hasn’t uploaded enough recently to compare.</p>'}
         ${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}
       </div>

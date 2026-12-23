@@ -116,7 +116,7 @@ async function playlistIds(playlistId, max, key, fetchFn) {
   }
   return { ids: ids.slice(0, max), more };
 }
-async function recentVideos(channelId, uploads, key, fetchFn, max = 50) {
+async function recentVideos(channelId, uploads, key, fetchFn, max = 50, withText = false) {
   const tail = channelId.slice(2);
   const [list, shorts] = await Promise.all([
     playlistIds(uploads, max, key, fetchFn),
@@ -146,6 +146,8 @@ async function recentVideos(channelId, uploads, key, fetchFn, max = 50) {
       isShort: shortSet ? shortSet.has(v.id) || (shortsPartial && dur > 0 && dur <= 180) : dur > 0 && dur <= 180,
       isLive: !!v.liveStreamingDetails,
       licensed: !!v.contentDetails.licensedContent,
+      // Words to search within a channel (only for the uploads list): tags and the start of the description.
+      ...(withText ? { tags: v.snippet.tags || [], desc: (v.snippet.description || '').slice(0, 1500) } : {}),
       seo: { descLen: (v.snippet.description || '').length, tags: (v.snippet.tags || []).length, hashtags: ((v.snippet.description || '').match(/#[\p{L}\p{N}_]+/gu) || []).length, chapters: ((v.snippet.description || '').match(/^\s*\(?\d{1,2}:\d{2}(?::\d{2})?\)?\s/gm) || []).length >= 3 },
       views,
       likes: num(v.statistics.likeCount),
@@ -287,6 +289,22 @@ function monetization(stats, scraped, madeForKids, videos, adChecks) {
   return { verdict, detail, confidence, score, evidence: signs.map(({ label, value, weight }) => ({ label, value, weight })), notes };
 }
 
+// YouTube's own search inside one channel (100 units): finds matches older than the uploads we read.
+export async function searchChannel(raw, q, key, fetchFn = fetch) {
+  q = String(q || '').trim().slice(0, 100);
+  if (q.length < 2) throw new CheckError('Type a word to search for.');
+  const id = await resolveChannelId(parseInput(raw), key, fetchFn);
+  const s = await api('search', { part: 'id', channelId: id, q, type: 'video', maxResults: 50, order: 'relevance' }, key, fetchFn);
+  const ids = (s.items || []).map((i) => i.id?.videoId).filter(Boolean);
+  if (!ids.length) return { ok: true, id, q, videos: [] };
+  const d = await api('videos', { part: 'snippet,statistics,contentDetails', id: ids.join(',') }, key, fetchFn);
+  const now = Date.now();
+  const videos = (d.items || []).map((v) => {
+    const dur = seconds(v.contentDetails.duration), ageDays = Math.max((now - Date.parse(v.snippet.publishedAt)) / DAY, 1 / 24), views = num(v.statistics.viewCount) ?? 0;
+    return { id: v.id, title: v.snippet.title, published: v.snippet.publishedAt, ageDays: Math.round(ageDays * 10) / 10, duration: dur, isShort: dur > 0 && dur <= 180, views, likes: num(v.statistics.likeCount), comments: num(v.statistics.commentCount), vph: Math.round((views / (ageDays * 24)) * 10) / 10, thumb: bestThumb(v.snippet.thumbnails), tags: v.snippet.tags || [], desc: (v.snippet.description || '').slice(0, 1500) };
+  });
+  return { ok: true, id, q, videos };
+}
 // A channel's uploads going further back (up to 500, the newest first), for longer analytics periods.
 // About 30 units for 500 uploads; no page scraping.
 export async function channelUploads(raw, key, fetchFn = fetch, max = 500) {
@@ -294,7 +312,7 @@ export async function channelUploads(raw, key, fetchFn = fetch, max = 500) {
   const d = await api('channels', { part: 'contentDetails,statistics', id }, key, fetchFn);
   const c = d.items?.[0];
   if (!c) throw new CheckError('Couldn’t find that channel. Check the link and try again.', 404);
-  const r = await recentVideos(id, c.contentDetails.relatedPlaylists.uploads, key, fetchFn, Math.min(500, Math.max(50, max)));
+  const r = await recentVideos(id, c.contentDetails.relatedPlaylists.uploads, key, fetchFn, Math.min(500, Math.max(50, max)), true);
   return { ok: true, id, videos: r.videos, shortsMethod: r.shortsMethod, complete: !r.more, total: num(c.statistics.videoCount), checkedAt: new Date().toISOString() };
 }
 export async function analyzeChannel(raw, key, fetchFn = fetch, given = null) {
@@ -660,9 +678,17 @@ export function videoMonetization({ isShort, duration, madeForKids, licensed, ad
     else if (ch === 'likely') { verdict = 'likely'; confidence = 'High'; detail = 'YouTube is running ads on this video and its channel is probably monetized.'; }
     else { verdict = 'likely'; confidence = 'Medium'; detail = 'YouTube is running ads on this video, but we couldn’t confirm its channel gets paid.'; }
   } else if (adsKnown && !ads.ads) {
-    verdict = 'unlikely'; confidence = ch === 'monetized' ? 'Medium' : 'Low';
-    detail = ch === 'monetized' ? 'Its channel is monetized, but YouTube isn’t scheduling ads on this video.' : 'YouTube isn’t scheduling ads on this video.';
-    notes.push('The creator may have turned ads off for this video, YouTube may have limited its ads, or some viewers and countries may still see ads.');
+    // Seeing no ads is weak evidence: YouTube often serves automated checks a page without ads even when
+    // real viewers get them (country, consent, who is asking). So on a monetized channel it doesn't flip the answer.
+    if (ch === 'monetized' || ch === 'likely') {
+      verdict = 'likely'; confidence = ch === 'monetized' ? 'Medium' : 'Low';
+      detail = ch === 'monetized' ? 'Its channel is monetized, so this video most likely earns too. We didn’t see ads scheduled when we checked, which often happens with automated checks.' : 'Its channel is probably monetized. We didn’t see ads scheduled on this video when we checked.';
+      notes.push('If ads really are off, the creator may have turned them off for this video or YouTube may have limited them (for example for its content). Viewers in other countries can still see ads.');
+    } else {
+      verdict = 'unlikely'; confidence = 'Low';
+      detail = 'We didn’t see ads scheduled on this video, and we can’t confirm its channel is monetized.';
+      notes.push('Some viewers and countries may still see ads.');
+    }
   } else {
     if (ch === 'monetized') { verdict = 'likely'; confidence = licensed ? 'High' : 'Medium'; detail = 'Its channel is monetized, but we couldn’t check this video’s ads right now, so try again in a few minutes.'; }
     else if (ch === 'likely') { verdict = 'likely'; confidence = 'Medium'; detail = 'Its channel is probably monetized. We couldn’t check this video’s ads right now.'; }
