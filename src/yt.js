@@ -104,17 +104,33 @@ export async function resolveChannelId(input, key, fetchFn) {
 
 // ---- Channel analysis --------------------------------------------------------
 
-async function recentVideos(channelId, uploads, key, fetchFn) {
+// Up to `max` of a playlist's newest entries (50 per page, 1 unit per page).
+async function playlistIds(playlistId, max, key, fetchFn) {
+  const ids = []; let token = '', more = false;
+  while (ids.length < max) {
+    const p = await api('playlistItems', { part: 'contentDetails', playlistId, maxResults: 50, ...(token ? { pageToken: token } : {}) }, key, fetchFn);
+    if (p.missing && !ids.length) return { ids: [], more: false, missing: true };
+    ids.push(...(p.items || []).map((i) => i.contentDetails.videoId));
+    token = p.nextPageToken || ''; more = !!token;
+    if (!token || p.missing) break;
+  }
+  return { ids: ids.slice(0, max), more };
+}
+async function recentVideos(channelId, uploads, key, fetchFn, max = 50) {
   const tail = channelId.slice(2);
   const [list, shorts] = await Promise.all([
-    api('playlistItems', { part: 'contentDetails', playlistId: uploads, maxResults: 50 }, key, fetchFn),
+    playlistIds(uploads, max, key, fetchFn),
     // The channel's Shorts playlist (UUSH…) tells Shorts apart exactly; fall back to length if it is unavailable.
-    api('playlistItems', { part: 'contentDetails', playlistId: 'UUSH' + tail, maxResults: 50 }, key, fetchFn).catch(() => ({ missing: true })),
+    playlistIds('UUSH' + tail, max, key, fetchFn).catch(() => ({ missing: true })),
   ]);
-  const ids = (list.items || []).map((i) => i.contentDetails.videoId);
-  if (!ids.length) return { videos: [], shortsMethod: 'none' };
-  const shortSet = shorts.missing ? null : new Set((shorts.items || []).map((i) => i.contentDetails.videoId));
-  const d = await api('videos', { part: 'snippet,statistics,contentDetails,liveStreamingDetails', id: ids.join(',') }, key, fetchFn);
+  const ids = list.ids;
+  if (!ids.length) return { videos: [], shortsMethod: 'none', more: false };
+  const shortSet = shorts.missing ? null : new Set(shorts.ids);
+  // Shorts older than the Shorts pages we read fall back to the length rule.
+  const shortsPartial = !!(shortSet && shorts.more);
+  const batches = []; for (let i = 0; i < ids.length; i += 50) batches.push(ids.slice(i, i + 50));
+  const parts = await Promise.all(batches.map((b) => api('videos', { part: 'snippet,statistics,contentDetails,liveStreamingDetails', id: b.join(',') }, key, fetchFn)));
+  const d = { items: parts.flatMap((x) => x.items || []) };
   const now = Date.now();
   const videos = (d.items || []).map((v) => {
     const dur = seconds(v.contentDetails.duration);
@@ -127,7 +143,7 @@ async function recentVideos(channelId, uploads, key, fetchFn) {
       published,
       ageDays: Math.round(ageDays * 10) / 10,
       duration: dur,
-      isShort: shortSet ? shortSet.has(v.id) : dur > 0 && dur <= 180,
+      isShort: shortSet ? shortSet.has(v.id) || (shortsPartial && dur > 0 && dur <= 180) : dur > 0 && dur <= 180,
       isLive: !!v.liveStreamingDetails,
       licensed: !!v.contentDetails.licensedContent,
       seo: { descLen: (v.snippet.description || '').length, tags: (v.snippet.tags || []).length, hashtags: ((v.snippet.description || '').match(/#[\p{L}\p{N}_]+/gu) || []).length, chapters: ((v.snippet.description || '').match(/^\s*\(?\d{1,2}:\d{2}(?::\d{2})?\)?\s/gm) || []).length >= 3 },
@@ -140,7 +156,7 @@ async function recentVideos(channelId, uploads, key, fetchFn) {
     };
   });
   videos.sort((a, b) => Date.parse(b.published) - Date.parse(a.published));
-  return { videos, shortsMethod: shortSet ? 'exact' : 'by length (3 minutes or less)' };
+  return { videos, shortsMethod: shortSet ? 'exact' : 'by length (3 minutes or less)', more: list.more };
 }
 
 function summarize(videos) {
@@ -271,6 +287,16 @@ function monetization(stats, scraped, madeForKids, videos, adChecks) {
   return { verdict, detail, confidence, score, evidence: signs.map(({ label, value, weight }) => ({ label, value, weight })), notes };
 }
 
+// A channel's uploads going further back (up to 500, the newest first), for longer analytics periods.
+// About 30 units for 500 uploads; no page scraping.
+export async function channelUploads(raw, key, fetchFn = fetch, max = 500) {
+  const id = await resolveChannelId(parseInput(raw), key, fetchFn);
+  const d = await api('channels', { part: 'contentDetails,statistics', id }, key, fetchFn);
+  const c = d.items?.[0];
+  if (!c) throw new CheckError('Couldn’t find that channel. Check the link and try again.', 404);
+  const r = await recentVideos(id, c.contentDetails.relatedPlaylists.uploads, key, fetchFn, Math.min(500, Math.max(50, max)));
+  return { ok: true, id, videos: r.videos, shortsMethod: r.shortsMethod, complete: !r.more, total: num(c.statistics.videoCount), checkedAt: new Date().toISOString() };
+}
 export async function analyzeChannel(raw, key, fetchFn = fetch, given = null) {
   const input = given || parseInput(raw);
   const id = await resolveChannelId(input, key, fetchFn);

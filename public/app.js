@@ -220,11 +220,12 @@ function hbars(rows, fmt = compact) {
   return rows.map((r) => `<div class="brow"><span>${esc(r.name)}</span><div class="track"><i class="${r.value === top && top > 0 ? 'hot' : ''}" style="width:${((r.value || 0) / max) * 100}%"></i></div><b>${r.value == null ? '—' : esc(fmt(r.value))}${r.sub ? `<small class="muted"> ${esc(r.sub)}</small>` : ''}</b></div>`).join('');
 }
 function channelAnalytics(d) {
-  const vids = [...d.videos].reverse(); // oldest → newest
-  if (vids.length < 3) return '';
+  const all = [...d.videos].reverse(); // oldest → newest
+  if (all.length < 3) return `<div class="card analytics" data-an="channel"><div class="an-head"><h2>Analytics</h2><span class="muted">${esc(d.periodLabel || '')}</span></div><p class="muted">${all.length ? 'Only ' + all.length + ' upload' + (all.length === 1 ? '' : 's') : 'No uploads'} in this period: pick a longer one to see the analytics.</p></div>`;
+  const vids = all.length > 120 ? all.slice(-120) : all; // the bar chart shows at most the newest 120
   const panes = {
     perf: () => `<div class="seg mini" data-metric-for="perf">${Object.entries(METRICS).map(([k, m], i) => `<button type="button" data-metric="${k}" class="${i ? '' : 'on'}">${esc(m.label)}</button>`).join('')}</div><div class="chart-wrap">${barChart(vids, 'views')}</div>
-      <p class="muted">Each bar is one upload (tap to open it). Highlighted bars got at least twice the channel’s usual result; paler bars are Shorts.</p>`,
+      <p class="muted">${all.length > vids.length ? `Showing the newest ${vids.length} of ${all.length} uploads. ` : ''}Each bar is one upload (tap to open it). Highlighted bars got at least twice the channel’s usual result; paler bars are Shorts.</p>`,
     rhythm: () => {
       const weeks = Array.from({ length: 12 }, (_, i) => ({ name: i === 0 ? 'This week' : i === 1 ? 'Last week' : `${i} weeks ago`, value: 0 }));
       d.videos.forEach((v) => { const w = Math.floor(v.ageDays / 7); if (w < 12) weeks[w].value++; });
@@ -254,10 +255,11 @@ function channelAnalytics(d) {
         <div><h3>Fastest growing</h3><div class="vids">${byVph.map((v) => row(v, vphFmt(v.vph) + ' views an hour')).join('')}</div></div></div>`;
     },
   };
-  panes.growth = () => { setTimeout(() => loadGrowth(d.channel.url), 0); return '<p class="wait">Loading growth history…</p>'; };
-  panes.future = () => { setTimeout(() => loadProjection(d), 0); return '<p class="wait">Working out projections…</p>'; };
+  const od = d.orig || d;
+  panes.growth = () => { setTimeout(() => loadGrowth(od.channel.url), 0); return '<p class="wait">Loading growth history…</p>'; };
+  panes.future = () => { setTimeout(() => loadProjection(od), 0); return '<p class="wait">Working out projections…</p>'; };
   analyticsData.set('channel', { vids, panes });
-  return `<div class="card analytics" data-an="channel"><div class="an-head"><h2>Analytics</h2><span class="muted">Last ${d.videos.length} uploads</span></div>
+  return `<div class="card analytics" data-an="channel"><div class="an-head"><h2>Analytics</h2><span class="muted">${esc(d.periodLabel || `Last ${d.videos.length} uploads`)}</span></div>
     <div class="seg an-tabs">${[['perf', 'Performance'], ['growth', 'Growth'], ['future', 'Projections'], ['rhythm', 'Upload rhythm'], ['formats', 'Long vs Shorts'], ['lengths', 'Video length'], ['top', 'Top videos']].map(([k, n], i) => `<button type="button" data-pane="${k}" class="${i ? '' : 'on'}">${n}</button>`).join('')}</div>
     <div class="an-body">${panes.perf()}</div></div>`;
 }
@@ -410,7 +412,7 @@ function fillProjPeek(d) {
   const box = $('proj-peek'); if (!box) return;
   box.innerHTML = projPeekHtml(d, null);
   // Upgrade to the measured pace once the saved history arrives.
-  api('/api/history', { url: d.channel.url }).then((h) => { growth = h; const b = $('proj-peek'); if (b) b.innerHTML = projPeekHtml(d, h); }).catch(() => {});
+  api('/api/history', { url: d.channel.url }).then((h) => { growth = h; const b = $('proj-peek'); if (b) b.innerHTML = projPeekHtml(d, h); if (chan?.d === d && (h.points || []).length >= 2) renderPeriod(false); }).catch(() => {});
 }
 async function loadProjection(d) {
   const body = document.querySelector('.analytics[data-an="channel"] .an-body'); if (!body) return;
@@ -510,6 +512,103 @@ function timing(d) {
 }
 
 // ---------- monetization check ----------
+// ---------- analytics period: 7 / 10 / 20 / 30 / 90 days, a year, or all time ----------
+// Everything below the channel name follows the chosen period: the tiles, earnings and the Analytics card.
+// Views and subscribers gained come from the panel's saved daily history when it covers the period
+// (measured), otherwise from the channel's usual pace (estimated). Uploads older than the first 50 are
+// fetched only when a period needs them (up to the newest 500).
+const PERIOD_UI = [['7', '7 days'], ['10', '10 days'], ['20', '20 days'], ['30', '30 days'], ['90', '90 days'], ['365', '1 year'], ['all', 'All time']];
+let chan = null; // { d, deep, period, loading }
+const periodName = (P) => (P === 'all' ? 'all time' : P === '365' ? 'the last year' : `the last ${P} days`);
+function periodSource(d) { return chan && chan.d === d && chan.deep ? chan.deep.videos : d.videos; }
+// Do the uploads we have reach back far enough for this period?
+function periodCovered(d, P) {
+  const src = periodSource(d);
+  if ((chan?.deep && chan.deep.complete) || (d.stats.videos != null && src.length >= d.stats.videos) || src.length < 50) return true;
+  if (P === 'all') return !!chan?.deep; // 500 newest is as far as we go
+  return Math.max(...src.map((v) => v.ageDays)) >= Number(P);
+}
+function periodVideos(d, P) { const src = periodSource(d); return P === 'all' ? src : src.filter((v) => v.ageDays <= Number(P)); }
+function periodSummary(vids, days) {
+  const settled = vids.filter((v) => v.ageDays >= 3), pick = (sh, k) => median(settled.filter((v) => v.isShort === sh).map((v) => v[k]));
+  return { sample: vids.length, uploadsPerWeek: days ? Math.round((vids.length / (days / 7)) * 10) / 10 : null, medianViewsLong: pick(false, 'views'), medianViewsShort: pick(true, 'views'), medianVphLong: pick(false, 'vph'), medianVphShort: pick(true, 'vph'), longCount: vids.filter((v) => !v.isShort).length, shortCount: vids.filter((v) => v.isShort).length };
+}
+function periodData(d, P) {
+  const vids = periodVideos(d, P), days = P === 'all' ? null : Number(P);
+  const src = periodSource(d), capped = P === 'all' && d.stats.videos > src.length;
+  return { ...d, videos: vids, summary: { ...d.summary, ...periodSummary(vids, days) }, orig: d, periodLabel: P === 'all' ? (capped ? `All time · newest ${src.length} of ${full(d.stats.videos)} uploads` : `All time · ${vids.length} uploads`) : `${PERIOD_UI.find((x) => x[0] === P)[1]} · ${vids.length} upload${vids.length === 1 ? '' : 's'}` };
+}
+// Views and subscribers the whole channel gained in the period.
+function periodGains(d, P) {
+  const st = d.stats;
+  if (P === 'all') return { views: st.views, subs: st.hidden ? null : st.subscribers, kind: 'total' };
+  const days = Number(P), h = growth && growth.id === d.channel.id ? growth : null, pts = (h?.points || []).filter((p) => p.v != null);
+  if (pts.length >= 2) {
+    const target = new Date(Date.now() - days * DAY_MS).toISOString().slice(0, 10), last = pts[pts.length - 1];
+    let start = null; for (let i = pts.length - 1; i >= 0; i--) if (pts[i].d <= target) { start = pts[i]; break; }
+    if (start && start !== last) return { views: last.v - start.v, subs: last.s != null && start.s != null ? last.s - start.s : null, kind: 'measured' };
+  }
+  const pace = channelPace(d, null);
+  return pace ? { views: Math.round(pace.views * days), subs: pace.subs != null ? Math.round(pace.subs * days) : null, kind: 'estimated' } : { views: null, subs: null, kind: 'estimated' };
+}
+// Long/Short split of views for pay rates: from the period's uploads, else all loaded uploads.
+function shortShare(vids) { const sum = (a) => a.reduce((t, v) => t + v.views, 0), all = sum(vids); return all ? sum(vids.filter((v) => v.isShort)) / all : 0; }
+function payFor(views, share, rpm) { const r = {}; for (const k of ['low', 'mid', 'high']) r[k] = Math.round((views * (1 - share) / 1000) * rpm.long[k] + (views * share / 1000) * rpm.short[k]); return r; }
+function periodTiles(d, P) {
+  const vids = periodVideos(d, P), g = periodGains(d, P), sm = periodSummary(vids, P === 'all' ? null : Number(P));
+  const tag = g.kind === 'measured' ? 'measured' : g.kind === 'estimated' ? 'estimated' : '';
+  const upViews = vids.reduce((t, v) => t + v.views, 0), best = [...vids].sort((a, b) => b.views - a.views)[0];
+  const t = (b, s, small = '') => `<div class="tile"><b>${b}</b><span>${s}</span>${small ? `<small>${small}</small>` : ''}</div>`;
+  const cov = periodCovered(d, P) ? '' : '<p class="note">Fetching older uploads for this period…</p>';
+  return `${cov}<div class="tiles">
+    ${P === 'all' ? t(compact(g.views), 'Total views, all time') : t((g.views != null ? '+' : '') + compact(g.views), 'Views gained', tag)}
+    ${P === 'all' ? t(d.stats.hidden ? 'Hidden' : compact(g.subs), 'Subscribers, all time') : t(g.subs == null ? '—' : (g.subs >= 0 ? '+' : '−') + compact(Math.abs(g.subs)), `Subscribers gained`, tag)}
+    ${t(full(vids.length), `Uploads${P === 'all' ? ' counted' : ''}`, `${sm.longCount} long · ${sm.shortCount} Shorts`)}
+    ${t(compact(upViews), 'Views on those uploads')}
+    ${t(compact(sm.medianViewsLong), 'Usual views, long video')}
+    ${t(compact(sm.medianViewsShort), 'Usual views, Short')}
+    ${t(vphFmt(sm.medianVphLong), 'Usual views an hour, long')}
+    ${t(P === 'all' ? (d.summary.uploadsPerWeek ?? '—') : (sm.uploadsPerWeek ?? '—'), P === 'all' ? 'Videos a week, lately' : 'Videos a week')}
+    ${best ? `<a class="tile best-up" href="https://www.youtube.com/watch?v=${esc(best.id)}" target="_blank" rel="noopener"><b>${compact(best.views)}</b><span>Top upload</span><small>${esc(best.title)}</small></a>` : t('—', 'Top upload')}
+  </div>`;
+}
+function periodEarn(d, P) {
+  const e = d.earnings;
+  if (!e.applies) return `<h2>Estimated earnings, ${periodName(P)}</h2><div class="money">$0 <small>from ads</small></div><p class="muted">The channel isn’t monetized, so it earns nothing from YouTube ads. It may still earn from sponsors.</p>`;
+  const vids = periodVideos(d, P), g = periodGains(d, P), rpm = e.rpm;
+  const caveat = d.verdict !== 'monetized' ? '<p class="note">This only applies if the channel is monetized, which we couldn’t confirm.</p>' : '';
+  if (P === 'all') {
+    const L = e.lifetime;
+    return `<h2>Estimated earnings, all time</h2>${L ? `<div class="money">${money(L.mid)} <small>likely · could be ${money(L.low)} to ${money(L.high)}</small></div>
+      <p class="muted">From all ${compact(d.stats.views)} views, at typical YouTube pay for this mix of long videos and Shorts. Ads only started once the channel was monetized, so the real total is likely lower.</p>` : '<p class="muted">Not enough public numbers to estimate.</p>'}${caveat}`;
+  }
+  const share = shortShare(vids.length ? vids : periodSource(d));
+  const all = g.views != null ? payFor(g.views, share, rpm) : null;
+  const newUp = payFor(vids.reduce((t, v) => t + v.views, 0), shortShare(vids), rpm);
+  return `<h2>Estimated earnings, ${periodName(P)}</h2>
+    ${all ? `<div class="money">${money(all.mid)} <small>likely · could be ${money(all.low)} to ${money(all.high)}</small></div>
+    <p class="muted">From about ${compact(g.views)} views the whole channel got in ${periodName(P)} (${g.kind === 'measured' ? 'measured from saved daily numbers' : 'estimated from its usual pace'}), at typical YouTube pay.</p>` : ''}
+    <p class="muted">The ${vids.length} video${vids.length === 1 ? '' : 's'} uploaded in this period: about <b>${money(newUp.mid)}</b> (${money(newUp.low)} to ${money(newUp.high)}) from their ${compact(vids.reduce((t, v) => t + v.views, 0))} views.</p>${caveat}`;
+}
+function renderPeriod(withAnalytics = true) {
+  if (!chan || !$('ch-tiles')) return;
+  const { d, period: P } = chan;
+  document.querySelectorAll('#ch-period [data-period]').forEach((b) => b.classList.toggle('on', b.dataset.period === P));
+  $('ch-tiles').innerHTML = periodTiles(d, P);
+  $('ch-earn').innerHTML = periodEarn(d, P);
+  if (withAnalytics) $('ch-analytics').innerHTML = channelAnalytics(periodData(d, P));
+}
+async function setPeriod(P) {
+  if (!chan) return;
+  chan.period = P; renderPeriod();
+  if (periodCovered(chan.d, P) || chan.loading) return;
+  const d = chan.d; chan.loading = true;
+  try { const deep = await api('/api/uploads', { url: d.channel.url }); if (chan?.d === d) { chan.deep = deep; renderPeriod(); } }
+  catch (err) { if (chan?.d === d && $('ch-tiles')) $('ch-tiles').insertAdjacentHTML('afterbegin', `<div class="err">${esc(err.message)}</div>`); }
+  finally { if (chan?.d === d) chan.loading = false; }
+}
+document.addEventListener('click', (e) => { const b = e.target.closest('#ch-period [data-period]'); if (b) setPeriod(b.dataset.period); });
+
 function channelHtml(d) {
   const c = d.channel, s = d.stats, m = d.summary, e = d.earnings, mon = d.monetization;
   const subNote = s.hidden ? 'hidden by the channel' : s.subscribers >= 1000 ? 'rounded by YouTube' : 'exact count';
@@ -524,38 +623,24 @@ function channelHtml(d) {
       <div class="muted">${vphFmt(v.vph)} views an hour since it went up · ${v.likes != null ? compact(v.likes) + ' likes' : 'likes hidden'}</div>
       <div class="meter"><i class="${x >= 2 ? 'hot' : ''}" style="width:${(v.views / max) * 100}%"></i></div></div></a>`;
   }).join('');
-  const earn = e.applies
-    ? `<div class="money">${money(e.recent30.mid)} <small>likely · could be ${money(e.recent30.low)} to ${money(e.recent30.high)}</small></div>
-       <p class="muted">Based on the ${m.last30.uploads} videos uploaded in the last 30 days. Older videos keep earning too, so the real monthly total is usually higher.</p>
-       ${e.lifetime ? `<p class="muted">Estimated all-time earnings: <b>${money(e.lifetime.low)} to ${money(e.lifetime.high)}</b> from ${compact(s.views)} total views.</p>` : ''}
-       ${d.verdict !== 'monetized' ? '<p class="note">This only applies if the channel is monetized, which we couldn’t confirm.</p>' : ''}`
-    : `<div class="money">$0 <small>from ads</small></div><p class="muted">The channel isn’t monetized, so it earns nothing from YouTube ads. It may still earn from sponsors.</p>`;
   return `
   <div class="verdict ${d.verdict}">${ICON[d.verdict]}<div><b>${LABEL[d.verdict]}</b><span>${esc(mon.detail)}</span>${mon.confidence ? `<small class="conf">How sure: ${esc(mon.confidence)}</small>` : ''}</div></div>
   <div class="panel">
     <div class="who">${safeUrl(c.avatar) ? `<img src="${esc(c.avatar)}" alt="" referrerpolicy="no-referrer">` : ''}
       <div><a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.name)}</a>
       <small>${[c.handle, c.country, 'joined ' + new Date(c.created).getFullYear()].filter(Boolean).map(esc).join(' · ')}</small></div></div>
-    <div class="tiles">
-      <div class="tile"><b>${s.hidden ? 'Hidden' : compact(s.subscribers)}</b><span>Subscribers, ${subNote}</span></div>
-      <div class="tile"><b>${compact(s.views)}</b><span>Total views (${full(s.views)})</span></div>
-      <div class="tile"><b>${full(s.videos)}</b><span>Public videos</span></div>
-      <div class="tile"><b>${m.uploadsPerWeek ?? '—'}</b><span>Videos a week, lately</span></div>
-      <div class="tile"><b>${compact(m.medianViewsLong)}</b><span>Usual views on a long video</span></div>
-      <div class="tile"><b>${compact(m.medianViewsShort)}</b><span>Usual views on a Short</span></div>
-      <div class="tile"><b>${vphFmt(m.medianVphLong)}</b><span>Usual views an hour, long videos</span></div>
-      <div class="tile"><b>${vphFmt(m.medianVphShort)}</b><span>Usual views an hour, Shorts</span></div>
-      <div class="tile"><b>${vphFmt(m.recentVph)}</b><span>Views an hour on this month’s uploads</span></div>
-    </div>
+    <p class="totals">${s.hidden ? 'Subscribers hidden' : `<b>${compact(s.subscribers)}</b> subscribers (${subNote})`} · <b>${compact(s.views)}</b> total views · <b>${full(s.videos)}</b> public videos</p>
+    <div class="period-bar"><span>Show</span><div class="seg mini" id="ch-period" role="group" aria-label="Period">${PERIOD_UI.map(([k, n]) => `<button type="button" data-period="${k}" class="${k === '30' ? 'on' : ''}">${n}</button>`).join('')}</div></div>
+    <div id="ch-tiles">${periodTiles(d, '30')}    </div>
     <div class="card proj-peek" id="proj-peek"></div>
     <div class="cols">
-      <div><h2>Estimated earnings, last 30 days</h2>${earn}</div>
+      <div id="ch-earn">${periodEarn(d, '30')}</div>
       <div><h2>Why we think so</h2><ul class="ev">${mon.evidence.map((x) => `<li class="w-${esc(x.weight)}"><span>${esc(x.label)}${WEIGHT[x.weight] ? `<span class="wt">${WEIGHT[x.weight]}</span>` : ''}</span><em>${esc(x.value)}</em></li>`).join('')}</ul>
         ${d.adChecks?.length ? `<h3 style="margin-top:14px">Ads on the recent videos we checked</h3>${d.adChecks.map((a) => { const v = d.videos.find((x) => x.id === a.id); return `<div class="quote">${esc(v ? v.title : a.id)}<small>${esc(a.error ? 'couldn’t check this time' : adText(a))}</small></div>`; }).join('')}` : ''}
         ${mon.notes.map((n) => `<p class="note">${esc(n)}</p>`).join('')}</div>
     </div>
     ${channelAudit(d)}
-    ${channelAnalytics(d)}
+    <div id="ch-analytics">${channelAnalytics(periodData(d, '30'))}</div>
     <details><summary>Best days and times to upload, from this channel’s results</summary>${timing(d)}</details>
     <details><summary>Latest ${Math.min(12, d.videos.length)} uploads and how each did</summary><div class="vids">${vids || '<p class="muted">No public uploads.</p>'}</div>
       <p class="muted">“Usual” is the middle result of the last ${m.sample} uploads that are at least 3 days old, so one viral hit doesn’t throw it off. Views an hour are counted from when each video went up.</p></details>
@@ -649,6 +734,7 @@ $('check-form').addEventListener('submit', async (ev) => {
     } else {
       const d = await api('/api/channel', { url: link });
       lastChannelLink = link;
+      chan = { d, deep: null, period: '30', loading: false };
       $('check-out').innerHTML = channelHtml(d);
       fillProjPeek(d);
     }

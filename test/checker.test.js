@@ -411,3 +411,24 @@ test('a single YouTube server hiccup is retried once', async () => {
   n = 0; const quota = async () => { n++; return new Response('{}', { status: 403 }); };
   assert.equal((await fetchRetry(quota, 'https://x')).status, 403); assert.equal(n, 1); // not retried
 });
+
+test('channel uploads: pages through up to 500 uploads with exact Shorts', async () => {
+  const { channelUploads } = await import('../src/yt.js');
+  const N = 130, ids = Array.from({ length: N }, (_, i) => 'v' + String(i).padStart(10, '0'));
+  let units = 0;
+  const f = async (url) => {
+    units++; const u = new URL(url), q = u.searchParams;
+    if (u.pathname.endsWith('/channels')) return new Response(JSON.stringify({ items: [{ id: 'UC' + 'x'.repeat(22), contentDetails: { relatedPlaylists: { uploads: 'UUxx' } }, statistics: { videoCount: String(N) } }] }));
+    if (u.pathname.endsWith('/playlistItems')) {
+      const shorts = q.get('playlistId').startsWith('UUSH'), list = shorts ? ids.filter((_, i) => i % 3 === 0) : ids;
+      const start = Number(q.get('pageToken') || 0), page = list.slice(start, start + 50);
+      return new Response(JSON.stringify({ items: page.map((id) => ({ contentDetails: { videoId: id } })), nextPageToken: start + 50 < list.length ? String(start + 50) : undefined }));
+    }
+    if (u.pathname.endsWith('/videos')) return new Response(JSON.stringify({ items: q.get('id').split(',').map((id, i) => ({ id, snippet: { title: 't', publishedAt: new Date(Date.now() - (ids.indexOf(id) + 1) * 864e5).toISOString(), thumbnails: {} }, statistics: { viewCount: '100' }, contentDetails: { duration: 'PT10M' } })) }));
+    return new Response('{}', { status: 404 });
+  };
+  const r = await channelUploads('https://www.youtube.com/channel/UC' + 'x'.repeat(22), 'k', f);
+  assert.equal(r.videos.length, N); assert.equal(r.complete, true);
+  assert.equal(r.videos.filter((v) => v.isShort).length, Math.ceil(N / 3));
+  assert.ok(units <= 12, 'units ' + units);
+});
