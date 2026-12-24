@@ -35,6 +35,16 @@ npm install
 npx wrangler deploy
 ```
 
+### Optional settings
+
+Add these as plain-text variables in the same place (Settings → Variables and Secrets → Add → Text). They are kept when you deploy.
+
+| Variable | What it does |
+|---|---|
+| `SITE_NAME` | The name at the top of the panel (default “YT Tools”). |
+| `CREDIT` | The credit line (default “Made with love by catto”). Set it to empty to hide it. |
+| `TIME_BADGES` | `search` shows the video-length badge only in channel search and Outliers. Leave it unset for a badge on every thumbnail. |
+
 The free API quota is 10,000 units a day: a channel check uses about 4, a video about 5, an outlier topic search about 102.
 
 ## Run locally

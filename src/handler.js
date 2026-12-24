@@ -4,7 +4,7 @@ import { recordSnapshot, channelHistory } from './history.js';
 import { suggestKeywords, keywordCompetition, keywordPopularity, rankTracker, topChannels, searchYouTube } from './keywords.js';
 
 // Bump when results change shape, so cached answers from an older version aren't reused.
-const CACHE_VERSION = 'v19';
+const CACHE_VERSION = 'v20';
 const CACHE_SECONDS = 60 * 60;
 const VIDEO_CACHE_SECONDS = 10 * 60; // videos change fast: reuse for 10 minutes only // reuse a result for 1 hour, so numbers stay fresh but YouTube is asked less
 
@@ -97,7 +97,8 @@ export async function handle(request, env = {}, ctx = null) {
   const url = new URL(request.url);
   // Site name and credit line, editable in Cloudflare → Settings → Variables (SITE_NAME, CREDIT).
   if (url.pathname === '/api/config') {
-    return json({ ok: true, name: env.SITE_NAME || 'YT Tools', credit: env.CREDIT ?? 'Made with love by catto' });
+    // TIME_BADGES: 'all' (default) puts the video-length badge on every thumbnail; 'search' keeps it only in channel search (and Outliers).
+    return json({ ok: true, name: env.SITE_NAME || 'YT Tools', credit: env.CREDIT ?? 'Made with love by catto', timeBadges: env.TIME_BADGES === 'search' ? 'search' : 'all' });
   }
   const route = ROUTES[url.pathname];
   if (!route) return null; // not an API call: static files are served elsewhere

@@ -47,7 +47,7 @@ async function api(path, params, key, fetchFn) {
 
 const num = (v) => (v == null ? null : Number(v));
 
-function seconds(iso) {
+export function seconds(iso) {
   const m = String(iso || '').match(/P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
   if (!m) return 0;
   return (+m[1] || 0) * 86400 + (+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0);

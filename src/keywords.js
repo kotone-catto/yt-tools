@@ -1,6 +1,6 @@
 // Keyword research: what people type into YouTube search, and how crowded a topic is.
 import { CheckError, parseInput } from './checker.js';
-import { resolveChannelId, fetchRetry } from './yt.js';
+import { resolveChannelId, fetchRetry, seconds } from './yt.js';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const API = 'https://www.googleapis.com/youtube/v3/';
@@ -71,7 +71,7 @@ export async function keywordCompetition(raw, opts = {}, key, fetchFn = fetch) {
   const s = await api('search', { part: 'id', type: 'video', q, maxResults: 15, ...inRegion(region), order: 'relevance' }, key, fetchFn);
   const ids = (s.items || []).map((i) => i.id?.videoId).filter(Boolean);
   if (!ids.length) return { ok: true, query: q, level: 'low', results: 0, note: 'Hardly anyone has made a video on this yet.', top: [] };
-  const v = await api('videos', { part: 'snippet,statistics', id: ids.join(',') }, key, fetchFn);
+  const v = await api('videos', { part: 'snippet,statistics,contentDetails', id: ids.join(',') }, key, fetchFn);
   const chIds = [...new Set((v.items || []).map((x) => x.snippet.channelId))];
   const c = await api('channels', { part: 'statistics', id: chIds.join(',') }, key, fetchFn);
   const subsOf = Object.fromEntries((c.items || []).map((x) => [x.id, x.statistics.hiddenSubscriberCount ? null : Number(x.statistics.subscriberCount)]));
@@ -86,6 +86,7 @@ export async function keywordCompetition(raw, opts = {}, key, fetchFn = fetch) {
     thumb: (x.snippet.thumbnails?.medium || x.snippet.thumbnails?.default || {}).url || null,
     tags: x.snippet.tags || [],
     descLen: (x.snippet.description || '').length,
+    duration: seconds(x.contentDetails?.duration),
   }));
   const subs = top.map((t) => t.subscribers).filter((n) => n != null);
   const medSubs = median(subs);
@@ -221,10 +222,10 @@ export async function searchYouTube(rawQ, opts = {}, key, fetchFn = fetch) {
   const vIds = items.filter((i) => i.id.kind === 'youtube#video').map((i) => i.id.videoId);
   const [c, v] = await Promise.all([
     chIds.length ? api('channels', { part: 'statistics,snippet', id: chIds.join(',') }, key, fetchFn) : { items: [] },
-    vIds.length ? api('videos', { part: 'statistics', id: vIds.join(',') }, key, fetchFn) : { items: [] },
+    vIds.length ? api('videos', { part: 'statistics,contentDetails', id: vIds.join(',') }, key, fetchFn) : { items: [] },
   ]);
   const cs = Object.fromEntries((c.items || []).map((x) => [x.id, x]));
-  const vs = Object.fromEntries((v.items || []).map((x) => [x.id, x.statistics]));
+  const vs = Object.fromEntries((v.items || []).map((x) => [x.id, { ...x.statistics, duration: seconds(x.contentDetails?.duration) }]));
   const results = items.map((i) => {
     const sn = i.snippet;
     if (i.id.kind === 'youtube#channel') {
@@ -234,7 +235,7 @@ export async function searchYouTube(rawQ, opts = {}, key, fetchFn = fetch) {
         videos: Number(st.videoCount || 0), url: `https://www.youtube.com/channel/${i.id.channelId}` };
     }
     return { kind: 'video', id: i.id.videoId, name: sn.title, channel: sn.channelTitle, thumb: (sn.thumbnails?.medium || sn.thumbnails?.default || {}).url || null,
-      views: Number(vs[i.id.videoId]?.viewCount || 0), published: sn.publishedAt, url: `https://www.youtube.com/watch?v=${i.id.videoId}` };
+      views: Number(vs[i.id.videoId]?.viewCount || 0), duration: vs[i.id.videoId]?.duration || null, published: sn.publishedAt, url: `https://www.youtube.com/watch?v=${i.id.videoId}` };
   }).filter((r) => r.id);
   // Channels first: a name search is usually for a channel.
   results.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'channel' ? -1 : 1));

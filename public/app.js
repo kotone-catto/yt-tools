@@ -3,6 +3,8 @@
 const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const safeUrl = (u) => (/^https:\/\//.test(u || '') ? u : '');
+// A thumbnail with the video's length in a small dark badge in the corner, like YouTube.
+const thumbBox = (v, alt = '') => `<span class="tb">${img(v.thumb, alt)}${v.duration ? `<span class="tbadge">${clock(v.duration)}</span>` : ''}</span>`;
 const img = (u, alt = '') => (safeUrl(u) ? `<img src="${esc(u)}" alt="${esc(alt)}" loading="lazy" referrerpolicy="no-referrer">` : '<div class="noimg"></div>');
 // Number formatters are costly to create, so make each one once (same output as toLocaleString()).
 const NF = new Intl.NumberFormat(), CF1 = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }), CF0 = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 0 });
@@ -140,7 +142,7 @@ async function resolveQuery(input, kind = 'any') {
     const d = await api('/api/search', { q: value, type: kind === 'any' ? '' : kind, region: visitorRegion() });
     if (picker.hidden) return chosen;
     list.innerHTML = d.results.length ? d.results.map((r) => `<button type="button" class="pk-item ${r.kind}" data-pk-url="${esc(r.url)}">
-        ${r.kind === 'channel' ? (safeUrl(r.thumb) ? `<img class="pk-av" src="${esc(r.thumb)}" alt="" referrerpolicy="no-referrer">` : '<span class="pk-av"></span>') : img(r.thumb)}
+        ${r.kind === 'channel' ? (safeUrl(r.thumb) ? `<img class="pk-av" src="${esc(r.thumb)}" alt="" referrerpolicy="no-referrer">` : '<span class="pk-av"></span>') : thumbBox(r)}
         <span class="pk-txt"><b>${esc(r.name)}</b><small>${r.kind === 'channel' ? `Channel${r.handle ? ' · ' + esc(r.handle) : ''}${r.subscribers ? ' · ' + compact(r.subscribers) + ' subscribers' : ''}` : `Video · ${esc(r.channel)} · ${compact(r.views)} views${r.published ? ' · ' + ago(r.published) : ''}`}</small></span></button>`).join('')
       : `<p class="note">Nothing found for “${esc(value)}”. Try different words, or paste a link.</p>`;
     list.querySelector('button')?.focus();
@@ -248,7 +250,7 @@ function channelAnalytics(d) {
       return `${hbars(rows)}<p class="muted">Usual views for each video length, from uploads at least 3 days old.</p>`;
     },
     top: () => {
-      const row = (v, val) => `<a class="vid" href="https://www.youtube.com/watch?v=${esc(v.id)}" target="_blank" rel="noopener">${img(v.thumb)}<div><div class="t">${esc(v.title)}</div><div class="muted">${val}</div></div></a>`;
+      const row = (v, val) => `<a class="vid" href="https://www.youtube.com/watch?v=${esc(v.id)}" target="_blank" rel="noopener">${thumbBox(v)}<div><div class="t">${esc(v.title)}</div><div class="muted">${val}</div></div></a>`;
       const byViews = [...d.videos].sort((a, b) => b.views - a.views).slice(0, 4);
       const byVph = [...d.videos].sort((a, b) => b.vph - a.vph).slice(0, 4);
       return `<div class="split"><div><h3>Most viewed</h3><div class="vids">${byViews.map((v) => row(v, compact(v.views) + ' views · ' + ago(v.published))).join('')}</div></div>
@@ -653,7 +655,7 @@ function csRender() {
   const shown = m.slice(0, chan.csShow || 40);
   out.innerHTML = `<div class="minis"><div><b>${m.length}</b><span>video${m.length === 1 ? '' : 's'} (${L} long · ${S} Shorts)</span></div><div><b>${compact(tv)}</b><span>views in total</span></div><div><b>${compact(median(m.map((x) => x.v.views)))}</b><span>usual views on these</span></div></div>
     ${verdict ? `<p class="note">${verdict}</p>` : ''}
-    <div class="vids cs-list">${shown.map(({ v, where, mult }) => `<a class="vid" href="https://www.youtube.com/watch?v=${esc(v.id)}" target="_blank" rel="noopener"><span class="cs-pic">${img(v.thumb)}${v.duration ? `<span class="cs-len">${clock(v.duration)}</span>` : ''}</span>
+    <div class="vids cs-list">${shown.map(({ v, where, mult }) => `<a class="vid" href="https://www.youtube.com/watch?v=${esc(v.id)}" target="_blank" rel="noopener">${thumbBox(v)}
       <div><div class="t">${markWords(v.title, words)}</div>
       <div class="muted">${compact(v.views)} views · ${ago(v.published)} <span class="cs-date">(${new Date(v.published).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })})</span>${v.isShort ? '<span class="tag">Short</span>' : ''}${mult != null ? ` · <b>${mult.toFixed(1)}×</b> usual` : ''}${v.older ? ' · older video' : ''}</div>
       <div class="muted cs-where">Found in ${where.join(', ')}</div></div></a>`).join('')}</div>
@@ -688,7 +690,7 @@ function channelHtml(d) {
     const base = v.isShort ? m.medianViewsShort : m.medianViewsLong;
     const x = base ? v.views / base : null;
     return `<a class="vid" href="https://www.youtube.com/watch?v=${esc(v.id)}" target="_blank" rel="noopener">
-      ${img(v.thumb)}
+      ${thumbBox(v)}
       <div><div class="t">${esc(v.title)}</div>
       <div class="muted">${compact(v.views)} views · ${ago(v.published)}${v.isShort ? '<span class="tag">Short</span>' : ''}${x != null ? ` · <b>${x.toFixed(1)}×</b> usual` : ''}</div>
       <div class="muted">${vphFmt(v.vph)} views an hour since it went up · ${v.likes != null ? compact(v.likes) + ' likes' : 'likes hidden'}</div>
@@ -777,7 +779,7 @@ function videoMonHtml(d) {
   <div class="verdict ${m.verdict}">${ICON[m.verdict]}<div><b>${LV[m.verdict]}</b><span>${esc(m.detail)}</span>${m.confidence ? `<small class="conf">How sure: ${esc(m.confidence)}</small>` : ''}</div></div>
   <div class="panel">
     <div class="vrow">
-      <div class="thumbcol"><a href="${esc(v.url)}" target="_blank" rel="noopener">${img(v.thumb, 'Thumbnail')}</a>${thumbDownload(v)}</div>
+      <div class="thumbcol"><a href="${esc(v.url)}" target="_blank" rel="noopener">${thumbBox(v, 'Thumbnail')}</a>${thumbDownload(v)}</div>
       <div><h2>${esc(v.title)}</h2>
         <p class="muted">${ago(v.published)}${v.duration ? ' · ' + clock(v.duration) : ''}${v.isShort ? ' · Short' : ''}</p>
         <p class="adline">Ads: <b>${esc(v.isShort ? 'Shorts earn from a shared ad pool' : adText(d.ads))}</b></p></div>
@@ -904,7 +906,7 @@ $('video-form').addEventListener('submit', async (ev) => {
     const kind = v.isShort ? 'Short' : 'long video';
     $('video-out').innerHTML = `
     <div class="vhead">
-      <div class="thumbcol"><a href="${esc(v.url)}" target="_blank" rel="noopener">${img(v.thumb, 'Thumbnail')}</a>${thumbDownload(v)}</div>
+      <div class="thumbcol"><a href="${esc(v.url)}" target="_blank" rel="noopener">${thumbBox(v, 'Thumbnail')}</a>${thumbDownload(v)}</div>
       <div>
         <h2>${esc(v.title)}</h2>
         <p class="muted">${esc(c.name)} · ${d.monetization ? `<span class="pill ${d.monetization.verdict}">This video: ${VIDEO_LABEL[d.monetization.verdict]}</span> · <span class="ch-status">Channel: ${LABEL[c.verdict]}</span>` : `<span class="pill ${c.verdict}">Channel: ${LABEL[c.verdict]}</span>`} · ${ago(v.published)}${v.duration ? ' · ' + clock(v.duration) : ''}${v.isShort ? ' · Short' : ''}</p>
@@ -1024,7 +1026,7 @@ $('o-form').addEventListener('submit', async (ev) => {
         <a class="pic" href="https://www.youtube.com/watch?v=${esc(r.id)}" target="_blank" rel="noopener">
           ${img(r.thumb)}
           ${r.score != null ? `<span class="score ${tierOf(r.score)}" title="${esc(TIERS.find((t) => t[0] === tierOf(r.score))[2])}">${r.score}×</span>` : ''}
-          ${r.duration ? `<span class="dur">${clock(r.duration)}</span>` : ''}
+          ${r.duration ? `<span class="tbadge">${clock(r.duration)}</span>` : ''}
         </a>
         <a class="t" href="https://www.youtube.com/watch?v=${esc(r.id)}" target="_blank" rel="noopener">${esc(r.title)}</a>
         <div class="muted">${esc(r.channel.name)} · ${r.channel.subscribers != null ? compact(r.channel.subscribers) + ' subs' : 'subs hidden'}</div>
@@ -1087,7 +1089,7 @@ async function analyzeOutlier(id, btn) {
   oaReturn = btn;
   const body = oaSheet.querySelector('.oa-body');
   const link = 'https://www.youtube.com/watch?v=' + id;
-  body.innerHTML = `<div class="oa-top">${img(r.thumb)}<div><b>${esc(r.title)}</b><small class="muted">${esc(r.channel.name)} · ${compact(r.views)} views · ${ago(r.published)}</small></div></div><p class="muted"><span class="spin"></span> Comparing it with the channel’s other recent uploads…</p>`;
+  body.innerHTML = `<div class="oa-top">${thumbBox(r)}<div><b>${esc(r.title)}</b><small class="muted">${esc(r.channel.name)} · ${compact(r.views)} views · ${ago(r.published)}</small></div></div><p class="muted"><span class="spin"></span> Comparing it with the channel’s other recent uploads…</p>`;
   oaSheet.hidden = false; document.documentElement.classList.add('pk-open'); oaSheet.querySelector('.pk-x').focus();
   let d;
   try { d = await api('/api/video', { url: link }); } catch (err) { body.insertAdjacentHTML('beforeend', `<p class="err">${esc(err.message)}</p>`); body.querySelector('.spin')?.parentElement.remove(); return; }
@@ -1147,7 +1149,7 @@ async function analyzeOutlier(id, btn) {
       </tbody></table></div>`;
   };
   body.innerHTML = `
-    <div class="oa-top">${img(v.thumb)}<div><b>${esc(v.title)}</b><small class="muted">${esc(d.channel.name)} · ${compact(s.views)} views · ${ago(v.published)}${v.duration ? ' · ' + clock(v.duration) : ''}${v.isShort ? ' · Short' : ''}</small></div></div>
+    <div class="oa-top">${thumbBox(v)}<div><b>${esc(v.title)}</b><small class="muted">${esc(d.channel.name)} · ${compact(s.views)} views · ${ago(v.published)}${v.duration ? ' · ' + clock(v.duration) : ''}${v.isShort ? ' · Short' : ''}</small></div></div>
     ${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}
     <h3>How big a hit it is</h3>
     <div class="tiles">${tiles.map(([b, t]) => `<div class="tile"><b>${esc(b)}</b><span>${esc(t)}</span></div>`).join('')}</div>
@@ -1397,7 +1399,7 @@ $('kw-out').addEventListener('click', async (e) => {
     const LV = { low: 'Easy to rank', medium: 'Some competition', high: 'Crowded' };
     box.innerHTML = `<div class="comp"><span class="pill comp-${d.level}">${LV[d.level]}</span> <span>${esc(d.note)}</span>
       <div class="minis"><div><b>${compact(d.medianSubscribers)}</b><span>usual subscribers of top channels</span></div><div><b>${d.smallChannels ?? 0} of ${d.top.length}</b><span>top videos from channels under 10K</span></div><div><b>${compact(d.medianViews)}</b><span>usual views of top videos</span></div><div><b>${d.recentVideos ?? 0}</b><span>top videos from the last 6 months</span></div></div>
-      <div class="comp-thumbs">${d.top.slice(0, 5).map((t) => `<a href="https://www.youtube.com/watch?v=${esc(t.id)}" target="_blank" rel="noopener" title="${esc(t.title)} · ${esc(t.channel)}">${img(t.thumb)}</a>`).join('')}</div>
+      <div class="comp-thumbs">${d.top.slice(0, 5).map((t) => `<a href="https://www.youtube.com/watch?v=${esc(t.id)}" target="_blank" rel="noopener" title="${esc(t.title)} · ${esc(t.channel)}">${thumbBox(t)}</a>`).join('')}</div>
       ${seoBenchHtml(d)}</div>`;
   } catch (err) { box.innerHTML = err.code === 'quota' ? quotaHtml() : `<div class="err">${esc(err.message)}</div>`; startResetTimers(); }
 });
@@ -1592,7 +1594,7 @@ $('seo-fill').addEventListener('submit', async (ev) => {
     $('seo-kw').value = kw; $('seo-title').value = v.title; $('seo-desc').value = v.description.text || ''; $('seo-tags').value = v.tags.join(', ');
     $('seo-title-b').value = ''; $('seo-title-c').value = '';
     seo();
-    $('seo-from').innerHTML = `<div class="note seo-src">${img(v.thumb, '')}<div><b>Filled in from “${esc(v.title)}”</b>
+    $('seo-from').innerHTML = `<div class="note seo-src">${thumbBox(v)}<div><b>Filled in from “${esc(v.title)}”</b>
       <small>${esc(d.channel.name)} · ${ago(v.published)} · ${compact(d.stats.views)} views. ${kw ? `Main keyword guessed from its tags: “${esc(kw)}” (change it if that’s not right).` : 'It has no tags, so type the main keyword yourself.'}
       Running a title test in YouTube Studio? YouTube only shares the title most viewers see, so that’s Title A; add your other test titles as B and C.</small></div></div>`;
     $('seo-abt').open = true;
@@ -2118,6 +2120,7 @@ fetch('/api/config').then((r) => r.json()).then((c) => {
   if (!c.ok) return;
   $('site-name').textContent = c.name;
   document.title = c.name;
+  document.documentElement.dataset.badges = c.timeBadges || 'all';
   $('credit-top').textContent = c.credit;
   $('credit-foot').textContent = c.credit;
 }).catch(() => {});
