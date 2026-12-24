@@ -703,6 +703,12 @@ function channelHtml(d) {
     <p class="totals">${s.hidden ? 'Subscribers hidden' : `<b>${compact(s.subscribers)}</b> subscribers (${subNote})`} · <b>${compact(s.views)}</b> total views · <b>${full(s.videos)}</b> public videos</p>
     <div class="period-bar"><span>Show</span><div class="seg mini" id="ch-period" role="group" aria-label="Period">${PERIOD_UI.map(([k, n]) => `<button type="button" data-period="${k}" class="${k === '30' ? 'on' : ''}">${n}</button>`).join('')}</div></div>
     <div id="ch-tiles">${periodTiles(d, '30')}    </div>
+    <div class="card ch-search" id="ch-search">
+      <div class="an-head"><h2>Search this channel’s videos</h2><span class="muted">Titles, tags and descriptions</span></div>
+      <div class="cs-bar"><input id="cs-q" type="search" autocomplete="off" placeholder="A word or topic, e.g. camera" aria-label="Search this channel’s videos">
+        <select id="cs-sort" aria-label="Sort"><option value="views">Most viewed</option><option value="new">Newest</option><option value="x">Best vs usual</option></select></div>
+      <div id="cs-out" aria-live="polite"><p class="muted">Find every video this channel made about a topic, and how that topic does for them.</p></div>
+    </div>
     <div class="card proj-peek" id="proj-peek"></div>
     <div class="cols">
       <div id="ch-earn">${periodEarn(d, '30')}</div>
@@ -712,12 +718,7 @@ function channelHtml(d) {
     </div>
     ${channelAudit(d)}
     <div id="ch-analytics">${channelAnalytics(periodData(d, '30'))}</div>
-    <div class="card ch-search" id="ch-search">
-      <div class="an-head"><h2>Search this channel’s videos</h2><span class="muted">Titles, tags and descriptions</span></div>
-      <div class="cs-bar"><input id="cs-q" type="search" autocomplete="off" placeholder="A word or topic, e.g. camera" aria-label="Search this channel’s videos">
-        <select id="cs-sort" aria-label="Sort"><option value="views">Most viewed</option><option value="new">Newest</option><option value="x">Best vs usual</option></select></div>
-      <div id="cs-out" aria-live="polite"><p class="muted">Find every video this channel made about a topic, and how that topic does for them.</p></div>
-    </div>
+
     <details><summary>Best days and times to upload, from this channel’s results</summary>${timing(d)}</details>
     <details><summary>Latest ${Math.min(12, d.videos.length)} uploads and how each did</summary><div class="vids">${vids || '<p class="muted">No public uploads.</p>'}</div>
       <p class="muted">“Usual” is the middle result of the last ${m.sample} uploads that are at least 3 days old, so one viral hit doesn’t throw it off. Views an hour are counted from when each video went up.</p></details>
