@@ -653,9 +653,9 @@ function csRender() {
   const shown = m.slice(0, chan.csShow || 40);
   out.innerHTML = `<div class="minis"><div><b>${m.length}</b><span>video${m.length === 1 ? '' : 's'} (${L} long · ${S} Shorts)</span></div><div><b>${compact(tv)}</b><span>views in total</span></div><div><b>${compact(median(m.map((x) => x.v.views)))}</b><span>usual views on these</span></div></div>
     ${verdict ? `<p class="note">${verdict}</p>` : ''}
-    <div class="vids cs-list">${shown.map(({ v, where, mult }) => `<a class="vid" href="https://www.youtube.com/watch?v=${esc(v.id)}" target="_blank" rel="noopener">${img(v.thumb)}
+    <div class="vids cs-list">${shown.map(({ v, where, mult }) => `<a class="vid" href="https://www.youtube.com/watch?v=${esc(v.id)}" target="_blank" rel="noopener"><span class="cs-pic">${img(v.thumb)}${v.duration ? `<span class="cs-len">${clock(v.duration)}</span>` : ''}</span>
       <div><div class="t">${markWords(v.title, words)}</div>
-      <div class="muted">${compact(v.views)} views · ${ago(v.published)}${v.isShort ? '<span class="tag">Short</span>' : ''}${mult != null ? ` · <b>${mult.toFixed(1)}×</b> usual` : ''}${v.older ? ' · older video' : ''}</div>
+      <div class="muted">${compact(v.views)} views · ${ago(v.published)} <span class="cs-date">(${new Date(v.published).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })})</span>${v.isShort ? '<span class="tag">Short</span>' : ''}${mult != null ? ` · <b>${mult.toFixed(1)}×</b> usual` : ''}${v.older ? ' · older video' : ''}</div>
       <div class="muted cs-where">Found in ${where.join(', ')}</div></div></a>`).join('')}</div>
     ${m.length > shown.length ? `<button type="button" class="ghost cs-more" data-cs-more>Show ${Math.min(40, m.length - shown.length)} more</button>` : ''}
     ${olderBtn}`;
