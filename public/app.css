@@ -861,3 +861,4 @@ html[data-badges=search] .cs-list .tbadge,html[data-badges=search] .oc .tbadge{d
 #fg-other{margin-top:12px}.fg-note{margin-top:14px;font-size:13px}
 @media(max-width:560px){.fg-ctl button{flex:1 1 calc(33% - 6px);padding:0 6px;font-size:13.5px}#fg-play{flex-basis:100%;order:-1}}
 .fg-drop[hidden],#fg-shots-card[hidden]{display:none!important}
+.fg-cap{display:grid;gap:2px;justify-content:start}

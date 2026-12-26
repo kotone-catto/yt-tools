@@ -2130,7 +2130,9 @@ const liquid = (() => {
     if (!(file.type || '').startsWith('video/') && !/\.(mp4|m4v|mov|webm|mkv|avi|ogv)$/i.test(file.name)) { alert('That isn’t a video file. Pick an MP4, MOV, WebM or MKV.'); return; }
     if (url) URL.revokeObjectURL(url);
     url = URL.createObjectURL(file); base = file.name.replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').slice(0, 60) || 'frame';
-    fps = null; gaps = []; lastMedia = null;
+    fps = null; gaps = []; lastMedia = null; scanRun++;
+    $('fg-suggest').textContent = 'Suggest the best frames'; delete $('fg-suggest').dataset.scanning;
+    $('fg-sugg').innerHTML = '<p class="muted">Scans the whole video and picks the sharpest, clearest, most colourful moments, spread across the video. Runs on your device.</p>';
     $('fg-name').textContent = file.name; $('fg-meta').textContent = 'Opening…';
     vid.src = url; show();
   }
@@ -2201,6 +2203,61 @@ const liquid = (() => {
   view.addEventListener('dragover', (e) => { e.preventDefault(); $('fg-drop').classList.add('over'); });
   view.addEventListener('dragleave', (e) => { if (!view.contains(e.relatedTarget)) $('fg-drop').classList.remove('over'); });
   view.addEventListener('drop', (e) => { e.preventDefault(); $('fg-drop').classList.remove('over'); open(e.dataTransfer.files[0]); });
+  // ---- Suggest the best frames: sample the video on a second, hidden player and score each moment ----
+  // Score = sharpness (no motion blur), contrast, colour and good exposure, each ranked against the rest of
+  // this video; black, washed-out and fade frames are skipped. The top picks are kept apart in time.
+  let scanRun = 0;
+  const seekOn = (v, t) => new Promise((r) => { const done = () => { v.removeEventListener('seeked', done); r(); }; v.addEventListener('seeked', done); v.currentTime = t; });
+  function frameStats(v) {
+    const W = 192, H = Math.max(2, Math.round((192 * v.videoHeight) / v.videoWidth)), c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(v, 0, 0, W, H);
+    const d = g.getImageData(0, 0, W, H).data, n = W * H, L = new Float32Array(n);
+    let sl = 0, srg = 0, syb = 0, srg2 = 0, syb2 = 0;
+    for (let i = 0; i < n; i++) { const R = d[i * 4], G = d[i * 4 + 1], B = d[i * 4 + 2], l = (0.2126 * R + 0.7152 * G + 0.0722 * B) / 255; L[i] = l; sl += l; const rg = R - G, yb = 0.5 * (R + G) - B; srg += rg; syb += yb; srg2 += rg * rg; syb2 += yb * yb; }
+    const mean = sl / n; let vv = 0; for (let i = 0; i < n; i++) vv += (L[i] - mean) ** 2;
+    let lap = 0, lap2 = 0, m = 0; // Laplacian variance: high = sharp, low = blurry
+    for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x, q = 4 * L[i] - L[i - 1] - L[i + 1] - L[i - W] - L[i + W]; lap += q; lap2 += q * q; m++; }
+    const mrg = srg / n, myb = syb / n;
+    return { bright: mean, contrast: Math.sqrt(vv / n), colour: Math.sqrt(srg2 / n - mrg * mrg + (syb2 / n - myb * myb)) + 0.3 * Math.sqrt(mrg * mrg + myb * myb), sharp: lap2 / m - (lap / m) ** 2, thumb: c.toDataURL('image/jpeg', 0.8) };
+  }
+  async function suggest() {
+    if (!url || !vid.duration) return;
+    const run = ++scanRun, out = $('fg-sugg'), btn = $('fg-suggest');
+    const sv = document.createElement('video'); sv.muted = true; sv.playsInline = true; sv.preload = 'auto'; sv.src = url;
+    await new Promise((r, j) => { sv.addEventListener('loadeddata', r, { once: true }); sv.addEventListener('error', j, { once: true }); }).catch(() => null);
+    if (!sv.videoWidth) { out.innerHTML = '<p class="err">Couldn’t read this video for suggestions.</p>'; return; }
+    const dur = sv.duration, N = Math.max(12, Math.min(90, Math.round(dur / 2))), pts = [];
+    btn.textContent = 'Stop'; btn.dataset.scanning = '1';
+    for (let k = 0; k < N; k++) {
+      if (run !== scanRun) { sv.removeAttribute('src'); sv.load(); return; }
+      const t = Math.min(dur - 0.05, (dur * (k + 0.5)) / N);
+      await seekOn(sv, t);
+      pts.push({ t, ...frameStats(sv) });
+      out.innerHTML = `<p class="muted">Scanning… ${k + 1} of ${N} moments</p><div class="gbar"><i style="width:${((k + 1) / N) * 100}%"></i></div>`;
+    }
+    sv.removeAttribute('src'); sv.load();
+    btn.textContent = 'Scan again'; delete btn.dataset.scanning;
+    // rank each trait within this video (0..1), then combine; drop unusable frames
+    const ok = pts.filter((p) => p.bright > 0.06 && p.bright < 0.94 && p.contrast > 0.04);
+    if (!ok.length) { out.innerHTML = '<p class="note">Every sampled frame was too dark, too bright or too flat to suggest.</p>'; return; }
+    const rank = (k) => { const s = ok.map((p) => p[k]).sort((a, b) => a - b); return (x) => s.length > 1 ? s.indexOf(x) / (s.length - 1) : 1; };
+    const rs = rank('sharp'), rc = rank('contrast'), rk = rank('colour');
+    ok.forEach((p) => { const exp = 1 - Math.min(1, Math.abs(p.bright - 0.5) / 0.4); p.score = Math.round(100 * (0.35 * rs(p.sharp) + 0.25 * rc(p.contrast) + 0.25 * rk(p.colour) + 0.15 * exp)); });
+    const gap = dur / 12, picks = [];
+    for (const p of [...ok].sort((a, b) => b.score - a.score)) { if (picks.every((q) => Math.abs(q.t - p.t) >= gap)) picks.push(p); if (picks.length === 6) break; }
+    // keep weak picks only when there's nothing better (at least 3 shown)
+    const top = picks[0]?.score || 0; while (picks.length > 3 && picks[picks.length - 1].score < Math.min(50, top - 30)) picks.pop();
+    const why = (p) => [rs(p.sharp) > 0.7 ? 'sharp' : '', rc(p.contrast) > 0.7 ? 'punchy contrast' : '', rk(p.colour) > 0.7 ? 'colourful' : '', Math.abs(p.bright - 0.5) < 0.15 ? 'well lit' : ''].filter(Boolean).join(', ') || 'balanced';
+    out.innerHTML = `<div class="fg-shots">${picks.map((p, i) => `<div class="fg-shot"><img src="${p.thumb}" alt="Suggested frame at ${fmtT(p.t)}">
+      <div class="fg-cap"><b>#${i + 1} · ${fmtT(p.t)}</b><span class="muted">score ${p.score} · ${why(p)}</span></div>
+      <div class="fg-acts"><button type="button" class="copy" data-fg-sgo="${p.t}">Go to frame</button><button type="button" class="copy" data-fg-sgrab="${p.t}">Grab</button></div></div>`).join('')}</div>
+      <p class="muted">Picked from ${pts.length} moments across the video. Step a few frames either side to find the exact expression you want; faces and text aren’t judged, so you’re the final pick.</p>`;
+  }
+  $('fg-suggest').addEventListener('click', () => { if ($('fg-suggest').dataset.scanning) { scanRun++; $('fg-suggest').textContent = 'Suggest the best frames'; delete $('fg-suggest').dataset.scanning; $('fg-sugg').innerHTML = '<p class="muted">Stopped.</p>'; } else suggest(); });
+  $('fg-sugg').addEventListener('click', async (e) => {
+    const g = e.target.closest('[data-fg-sgo]'); if (g) { go(+g.dataset.fgSgo); vid.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+    const s2 = e.target.closest('[data-fg-sgrab]'); if (s2) { go(+s2.dataset.fgSgrab); await new Promise((r) => setTimeout(r, 30)); await snap(); $('fg-shots-card').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+  });
   // Keys, only on this tab and not while typing.
   addEventListener('keydown', (e) => {
     if (view.hidden || !url || e.target.closest('input:not([type=range]),textarea,select') || e.metaKey || e.ctrlKey || e.altKey) return;
