@@ -840,3 +840,24 @@ b.good{color:#28a745}b.bad{color:#e5383b}
 /* TIME_BADGES=search (Cloudflare setting): only channel search and Outliers show the length badge */
 html[data-badges=search] .tbadge{display:none}
 html[data-badges=search] .cs-list .tbadge,html[data-badges=search] .oc .tbadge{display:block}
+/* frame grabber */
+.fg-drop{display:grid;place-items:center;gap:6px;padding:46px 20px;text-align:center;border:2px dashed light-dark(rgba(0,0,0,.14),rgba(255,255,255,.18))!important;margin-top:18px}
+.fg-drop.over{border-color:var(--accent)!important;background:var(--accent-soft)}
+.fg-player{margin-top:18px;display:grid;gap:12px}
+.fg-stage{background:#000;border-radius:16px;overflow:hidden;display:grid;place-items:center;max-height:70vh}
+.fg-stage video{display:block;width:100%;max-height:70vh;object-fit:contain;background:#000}
+.fg-info{display:flex;flex-wrap:wrap;gap:4px;align-items:baseline;min-width:0}.fg-info b{overflow-wrap:anywhere}
+#fg-seek{width:100%;padding:0;min-height:28px;accent-color:var(--accent);background:none;border:0}
+.fg-time{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums;font-size:14px;margin-top:-8px}
+.fg-ctl{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}.fg-ctl button{min-height:42px;padding:0 14px;font-size:14.5px}
+#fg-play{min-width:92px}
+.fg-grab{display:flex;flex-wrap:wrap;gap:10px;align-items:end}.fg-grab #fg-snap{flex:1 1 220px}
+.fg-fmt{flex:1 1 260px;display:grid;gap:4px;font-size:13px;color:var(--mute);font-weight:600}
+.fg-shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:14px}
+.fg-shot{background:var(--card);border-radius:16px;padding:8px;display:grid;gap:8px;min-width:0}
+.fg-shot img{width:100%;aspect-ratio:16/9;object-fit:contain;background:#000;border-radius:10px;display:block}
+.fg-cap{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:13px}
+.fg-acts{display:flex;flex-wrap:wrap;gap:6px}.fg-acts .copy{min-height:34px;padding:0 12px;font-size:13px;display:inline-flex;align-items:center;text-decoration:none;border-radius:999px}
+#fg-other{margin-top:12px}.fg-note{margin-top:14px;font-size:13px}
+@media(max-width:560px){.fg-ctl button{flex:1 1 calc(33% - 6px);padding:0 6px;font-size:13.5px}#fg-play{flex-basis:100%;order:-1}}
+.fg-drop[hidden],#fg-shots-card[hidden]{display:none!important}

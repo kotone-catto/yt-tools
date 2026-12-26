@@ -155,7 +155,7 @@ async function resolveQuery(input, kind = 'any') {
 }
 
 // ---------- tabs ----------
-const VIEWS = ['check', 'compare', 'video', 'outliers', 'keywords', 'thumbnails', 'kit', 'counter', 'calculator'];
+const VIEWS = ['check', 'compare', 'video', 'outliers', 'keywords', 'thumbnails', 'frames', 'kit', 'counter', 'calculator'];
 function route() {
   const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'check';
   if (v === 'thumbnails') setTimeout(() => autoRivals(), 0);
@@ -2116,6 +2116,99 @@ const liquid = (() => {
     };
     addEventListener('scroll', watch, { passive: true });
   } }
+// ---------- frame grabber: full-resolution stills from your own video ----------
+// Everything happens in the browser: the file is played from the device and never uploaded.
+{
+  const vid = $('fg-video'), seek = $('fg-seek');
+  let url = null, base = 'frame', fps = null, gaps = [], dragging = false, lastMedia = null;
+  const shots = [];
+  const fmtT = (t) => { t = Math.max(0, t || 0); const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), x = (t % 60).toFixed(2).padStart(5, '0'); return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + x; };
+  const resName = (w, h) => { const p = Math.min(w, h); return p >= 4320 ? '8K' : p >= 2160 ? '4K' : p >= 1440 ? '1440p' : p >= 1080 ? '1080p' : p >= 720 ? '720p' : p + 'p'; };
+  const show = () => { $('fg-work').hidden = !url; $('fg-drop').hidden = !!url; };
+  function open(file) {
+    if (!file) return;
+    if (!(file.type || '').startsWith('video/') && !/\.(mp4|m4v|mov|webm|mkv|avi|ogv)$/i.test(file.name)) { alert('That isn’t a video file. Pick an MP4, MOV, WebM or MKV.'); return; }
+    if (url) URL.revokeObjectURL(url);
+    url = URL.createObjectURL(file); base = file.name.replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').slice(0, 60) || 'frame';
+    fps = null; gaps = []; lastMedia = null;
+    $('fg-name').textContent = file.name; $('fg-meta').textContent = 'Opening…';
+    vid.src = url; show();
+  }
+  vid.addEventListener('loadedmetadata', () => {
+    const w = vid.videoWidth, h = vid.videoHeight;
+    $('fg-meta').textContent = w ? ` · ${w}×${h} (${resName(w, h)}) · ${fmtT(vid.duration).replace(/\.\d+$/, '')}` : ' · no picture track found';
+    $('fg-dur').textContent = fmtT(vid.duration); vid.currentTime = 0; tick();
+  });
+  vid.addEventListener('error', () => { $('fg-meta').textContent = ' · your browser can’t play this file. Export it as MP4 (H.264) and try again.'; });
+  // Frame rate: measured from the frames the browser actually shows while playing (for exact frame steps).
+  const onFrame = (now, md) => {
+    if (lastMedia != null && md.mediaTime > lastMedia) { gaps.push(md.mediaTime - lastMedia); if (gaps.length > 40) gaps.shift(); const g = median(gaps); if (g) { const raw = 1 / g; fps = [23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60, 90, 100, 119.88, 120].reduce((b, x) => (Math.abs(x - raw) < Math.abs(b - raw) ? x : b)); } }
+    lastMedia = md.mediaTime; tick();
+    if (!vid.paused) vid.requestVideoFrameCallback(onFrame);
+  };
+  vid.addEventListener('play', () => { $('fg-play').textContent = 'Pause'; lastMedia = null; if (vid.requestVideoFrameCallback) vid.requestVideoFrameCallback(onFrame); });
+  vid.addEventListener('pause', () => { $('fg-play').textContent = 'Play'; tick(); });
+  function tick() {
+    $('fg-cur').textContent = fmtT(vid.currentTime) + (fps ? ` · ${Math.round(fps * 100) / 100} fps` : '');
+    if (!dragging && vid.duration) seek.value = Math.round((vid.currentTime / vid.duration) * 1000);
+  }
+  vid.addEventListener('timeupdate', tick); vid.addEventListener('seeked', tick);
+  seek.addEventListener('input', () => { dragging = true; if (vid.duration) vid.currentTime = (seek.value / 1000) * vid.duration; $('fg-cur').textContent = fmtT(vid.currentTime); });
+  seek.addEventListener('change', () => { dragging = false; });
+  const go = (t) => { vid.pause(); if (vid.duration) vid.currentTime = Math.min(Math.max(0, t), Math.max(0, vid.duration - 0.001)); };
+  const frame = (n) => go(vid.currentTime + n / (fps || 30));
+  $('fg-play').addEventListener('click', () => (vid.paused ? vid.play() : vid.pause()));
+  document.addEventListener('click', (e) => {
+    const s = e.target.closest('[data-fg-step]'); if (s) go(vid.currentTime + Number(s.dataset.fgStep));
+    const f = e.target.closest('[data-fg-frame]'); if (f) frame(Number(f.dataset.fgFrame));
+  });
+  // Grab: draw the decoded frame at the video's own size (or 1280×720 for YouTube), then save.
+  async function snap() {
+    if (!vid.videoWidth) return;
+    if (vid.seeking) await new Promise((r) => vid.addEventListener('seeked', r, { once: true }));
+    const fmt = $('fg-fmt').value, W = vid.videoWidth, H = vid.videoHeight;
+    const c = document.createElement('canvas'), g = c.getContext('2d');
+    if (fmt === 'yt') { // fill 16:9, cropping the middle if the video has another shape
+      c.width = 1280; c.height = 720; const r = Math.max(1280 / W, 720 / H), w = W * r, h = H * r;
+      g.imageSmoothingQuality = 'high'; g.drawImage(vid, (1280 - w) / 2, (720 - h) / 2, w, h);
+    } else { c.width = W; c.height = H; g.drawImage(vid, 0, 0, W, H); }
+    const type = fmt === 'png' ? 'image/png' : 'image/jpeg';
+    const blob = await new Promise((r) => c.toBlob(r, type, fmt === 'png' ? undefined : 0.95));
+    if (!blob) { alert('Couldn’t save that frame. Try a smaller size.'); return; }
+    shots.unshift({ blob, url: URL.createObjectURL(blob), w: c.width, h: c.height, t: vid.currentTime, ext: fmt === 'png' ? 'png' : 'jpg' });
+    drawShots();
+    const b = $('fg-snap'); b.textContent = 'Grabbed ✓'; setTimeout(() => { b.textContent = 'Grab this frame'; }, 1200);
+  }
+  $('fg-snap').addEventListener('click', snap);
+  const fileName = (x) => `${base}-${fmtT(x.t).replace(/:/g, 'm').replace('.', 's')}-${x.w}x${x.h}.${x.ext}`;
+  function drawShots() {
+    $('fg-shots-card').hidden = !shots.length;
+    $('fg-shots').innerHTML = shots.map((x, i) => `<div class="fg-shot"><img src="${x.url}" alt="Frame at ${fmtT(x.t)}">
+      <div class="fg-cap"><b>${fmtT(x.t)}</b><span class="muted">${x.w}×${x.h} · ${x.ext.toUpperCase()} · ${x.blob.size > 1048576 ? (x.blob.size / 1048576).toFixed(1) + ' MB' : Math.round(x.blob.size / 1024) + ' KB'}</span></div>
+      <div class="fg-acts"><a class="copy" href="${x.url}" download="${esc(fileName(x))}">Download</a><button type="button" class="copy" data-fg-lab="${i}">Use in Thumbnail lab</button><button type="button" class="copy" data-fg-go="${i}">Go to frame</button><button type="button" class="copy" data-fg-del="${i}" aria-label="Remove">✕</button></div></div>`).join('');
+  }
+  $('fg-shots').addEventListener('click', (e) => {
+    const d = e.target.closest('[data-fg-del]'); if (d) { const [x] = shots.splice(+d.dataset.fgDel, 1); URL.revokeObjectURL(x.url); drawShots(); return; }
+    const g = e.target.closest('[data-fg-go]'); if (g) { go(shots[+g.dataset.fgGo].t); return; }
+    const l = e.target.closest('[data-fg-lab]');
+    if (l) { const x = shots[+l.dataset.fgLab], slot = lab.variants.findIndex((v) => !v.img); setImage(slot === -1 ? lab.active : slot, new File([x.blob], fileName(x), { type: x.blob.type })); location.hash = 'thumbnails'; }
+  });
+  $('fg-clear').addEventListener('click', () => { shots.splice(0).forEach((x) => URL.revokeObjectURL(x.url)); drawShots(); });
+  $('fg-pick').addEventListener('click', () => $('fg-file').click());
+  $('fg-other').addEventListener('click', () => $('fg-file').click());
+  $('fg-file').addEventListener('change', (e) => { open(e.target.files[0]); e.target.value = ''; });
+  const view = $('view-frames');
+  view.addEventListener('dragover', (e) => { e.preventDefault(); $('fg-drop').classList.add('over'); });
+  view.addEventListener('dragleave', (e) => { if (!view.contains(e.relatedTarget)) $('fg-drop').classList.remove('over'); });
+  view.addEventListener('drop', (e) => { e.preventDefault(); $('fg-drop').classList.remove('over'); open(e.dataTransfer.files[0]); });
+  // Keys, only on this tab and not while typing.
+  addEventListener('keydown', (e) => {
+    if (view.hidden || !url || e.target.closest('input:not([type=range]),textarea,select') || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === ' ') { e.preventDefault(); vid.paused ? vid.play() : vid.pause(); }
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); const dir = e.key === 'ArrowLeft' ? -1 : 1; e.shiftKey ? go(vid.currentTime + 5 * dir) : frame(dir); }
+    else if (e.key === 's' || e.key === 'S') { e.preventDefault(); snap(); }
+  });
+}
 fetch('/api/config').then((r) => r.json()).then((c) => {
   if (!c.ok) return;
   $('site-name').textContent = c.name;
