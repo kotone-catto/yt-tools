@@ -2523,11 +2523,23 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
       <div class="tr-cols ly-copy"><div class="copyrow"><h3>Timed lyrics</h3><button type="button" class="copy" data-tr="copy-times">Copy</button></div><div class="copyrow"><h3>Plain lyrics</h3><button type="button" class="copy" data-tr="copy-plain">Copy</button></div></div>
       <div class="tr-dl"><label>Download as<select id="tr-fmt">${TR_FORMATS.map(([k, n]) => `<option value="${k}"${k === 'lrc' ? ' selected' : ''}>${n}</option>`).join('')}<option value="elrc">Lyrics with word timing, karaoke (.lrc)</option><option value="ytt">YouTube captions with colours (.ytt)</option><option value="srtc">Subtitles with colours (.srt)</option></select></label><button type="button" data-tr="dl">Download</button></div>
       <div class="ly-colors"><span>Colours</span><label>Text <select id="ly-c-kind"><option value="solid">One colour</option><option value="grad">Gradient</option></select><input type="color" id="ly-c-text" value="#ffffff"><input type="color" id="ly-c-text2" value="#7cc7ff" hidden aria-label="Gradient end colour"></label><label>Sung word <input type="color" id="ly-c-hi" value="#ffd400"></label><label>Edge <select id="ly-c-et"><option value="3">Outline</option><option value="1">Hard shadow</option><option value="4">Soft shadow</option><option value="0">None</option></select><input type="color" id="ly-c-edge" value="#000000" aria-label="Edge colour"></label><span class="ly-cprev" id="ly-cprev"></span></div>
+      <details class="ly-more"><summary>More caption styles</summary><div class="ly-colors">
+        <label>Font <select id="ly-c-fs"><option value="4">Clean (default)</option><option value="2">Serif</option><option value="1">Typewriter</option><option value="3">Mono</option><option value="5">Casual</option><option value="6">Handwritten</option><option value="7">Small caps</option></select></label>
+        <label>Size <select id="ly-c-sz"><option value="75">Small</option><option value="100" selected>Normal</option><option value="125">Big</option><option value="150">Bigger</option><option value="200">Huge</option></select></label>
+        <label><input type="checkbox" id="ly-c-b"> Bold</label><label><input type="checkbox" id="ly-c-i"> Italic</label><label><input type="checkbox" id="ly-c-u"> Underline</label>
+        <label>Background <select id="ly-c-bo"><option value="0">None</option><option value="96">Light</option><option value="160">Medium</option><option value="254">Solid</option></select><input type="color" id="ly-c-bg" value="#000000" aria-label="Background colour"></label>
+        <label>Text see-through <select id="ly-c-fo"><option value="254">No</option><option value="190">A little</option><option value="128">Half</option></select></label>
+        <label>Position <select id="ly-c-pos"><option value="bottom">Bottom</option><option value="middle">Middle</option><option value="top">Top</option></select></label>
+        <label>Align <select id="ly-c-al"><option value="center">Centre</option><option value="left">Left</option><option value="right">Right</option></select></label>
+        <label><input type="checkbox" id="ly-c-next"> Show the next line, faded</label>
+      </div></details>
       <p class="muted ly-help" id="ly-c-help">For colours and the edge on YouTube, download “YouTube captions with colours”, then in YouTube Studio go to Subtitles → Add → Upload file → With timing. The coloured .srt keeps the colours but not the edge.</p>`;
     drawLyLines(); setLyStyle(lyPick);
   }
   // ---- colour-coded captions (YouTube .ytt and coloured .srt) ----
-  const lyCol = () => ({ text: $('ly-c-text')?.value || '#ffffff', text2: $('ly-c-kind')?.value === 'grad' ? $('ly-c-text2').value : null, hi: $('ly-c-hi')?.value || '#ffd400', edge: $('ly-c-edge')?.value || '#000000', et: $('ly-c-et')?.value ?? '3' });
+  const lyCol = () => ({ text: $('ly-c-text')?.value || '#ffffff', text2: $('ly-c-kind')?.value === 'grad' ? $('ly-c-text2').value : null, hi: $('ly-c-hi')?.value || '#ffd400', edge: $('ly-c-edge')?.value || '#000000', et: $('ly-c-et')?.value ?? '3',
+    fs: $('ly-c-fs')?.value || '4', sz: $('ly-c-sz')?.value || '100', b: !!$('ly-c-b')?.checked, i: !!$('ly-c-i')?.checked, u: !!$('ly-c-u')?.checked,
+    bo: $('ly-c-bo')?.value || '0', bg: $('ly-c-bg')?.value || '#000000', fo: $('ly-c-fo')?.value || '254', pos: $('ly-c-pos')?.value || 'bottom', al: $('ly-c-al')?.value || 'center', next: !!$('ly-c-next')?.checked });
   // colour of word i of n: the text colour, or a step along the gradient across the line
   const mix = (a, b, f) => '#' + [1, 3, 5].map((k) => Math.round(parseInt(a.slice(k, k + 2), 16) * (1 - f) + parseInt(b.slice(k, k + 2), 16) * f).toString(16).padStart(2, '0')).join('');
   const wordCol = (c, i, n) => (c.text2 && n > 1 ? mix(c.text, c.text2, i / (n - 1)) : c.text);
@@ -2537,12 +2549,13 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
   // (one cue per word, the same line with more of it coloured). Line by line: one cue per line in the text colour.
   function colourCues() {
     const ly = result.ly, sh = (t) => Math.max(0, t + ly.shift), c = lyCol(), out = [];
-    ly.lines.forEach((l) => {
+    ly.lines.forEach((l, li) => {
+      const nextText = ly.lines[li + 1]?.text || '';
       const ws = l.words.map((x) => x.w), base = ws.map((_, i) => wordCol(c, i, ws.length));
-      if (ly.style !== 'word') { out.push({ s: sh(l.start), e: sh(l.end), parts: pieces(base, ws) }); return; }
+      if (ly.style !== 'word') { out.push({ s: sh(l.start), e: sh(l.end), parts: pieces(base, ws), next: nextText }); return; }
       l.words.forEach((w, k) => {
         const e = k + 1 < l.words.length ? l.words[k + 1].t : l.end;
-        out.push({ s: sh(w.t), e: sh(Math.max(e, w.t + 0.05)), parts: pieces(base.map((col, i) => (i <= k ? c.hi : col)), ws) });
+        out.push({ s: sh(w.t), e: sh(Math.max(e, w.t + 0.05)), parts: pieces(base.map((col, i) => (i <= k ? c.hi : col)), ws), next: nextText });
       });
     });
     out.forEach((q, i) => { const nx = out[i + 1]; if (nx && q.e > nx.s) q.e = Math.max(q.s + 0.04, nx.s); }); // never overlapping
@@ -2552,18 +2565,35 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
   // YouTube's own timed-text format (SRV3): pens carry the colours and a dark outline so lyrics read on any video.
   function ytt() {
     const c = lyCol(), ms = (t) => Math.round(t * 1000), cues = colourCues(), pens = new Map();
-    const penOf = (col) => { col = col.toUpperCase(); if (!pens.has(col)) pens.set(col, pens.size + 1); return pens.get(col); };
-    const body = cues.map((q) => `<p t="${ms(q.s)}" d="${Math.max(1, ms(q.e) - ms(q.s))}" wp="1" ws="1">${q.parts.map(([t, col], i) => `<s p="${penOf(col)}">${xml(t + (i < q.parts.length - 1 ? ' ' : ''))}</s>`).join('')}</p>`).join('\n');
-    const head = [...pens].map(([col, id]) => `<pen id="${id}" fc="${col}" fo="254" bo="0"${c.et !== '0' ? ` et="${c.et}" ec="${c.edge.toUpperCase()}"` : ''} sz="110"/>`).join('\n');
-    return `<?xml version="1.0" encoding="utf-8"?>\n<timedtext format="3">\n<head>\n${head}\n<ws id="1" ju="2"/>\n<wp id="1" ap="7" ah="50" av="90"/>\n</head>\n<body>\n${body}\n</body>\n</timedtext>\n`;
+    const style = `${c.b ? ' b="1"' : ''}${c.i ? ' i="1"' : ''}${c.u ? ' u="1"' : ''} fs="${c.fs}" sz="${c.sz}"`;
+    const back = c.bo !== '0' ? ` bc="${c.bg.toUpperCase()}" bo="${c.bo}"` : ' bo="0"';
+    const edge = c.et !== '0' ? ` et="${c.et}" ec="${c.edge.toUpperCase()}"` : '';
+    const penOf = (col, fo = c.fo) => { const key = col.toUpperCase() + '/' + fo; if (!pens.has(key)) pens.set(key, pens.size + 1); return pens.get(key); };
+    // where the lines sit: YouTube anchor points 0-8 (rows top/middle/bottom x columns left/centre/right)
+    const col = { left: 0, center: 1, right: 2 }[c.al], ah = { left: 6, center: 50, right: 94 }[c.al], ju = { left: 0, center: 2, right: 1 }[c.al];
+    const row = { top: 0, middle: 1, bottom: 2 }[c.pos], av = { top: 6, middle: 50, bottom: 92 }[c.pos];
+    const gap = Math.round(7 * (Number(c.sz) / 100));
+    // with the next line shown: the sung line above, the next line under it (at the bottom, both move up together)
+    const avMain = c.next && c.pos === 'bottom' ? av - gap : av, avNext = c.next && c.pos === 'bottom' ? av : av + gap;
+    const sp = (parts) => parts.map(([t, cl], i) => `<s p="${penOf(cl)}">${xml(t + (i < parts.length - 1 ? ' ' : ''))}</s>`).join('');
+    const body = cues.map((q) => {
+      const t = ms(q.s), d = Math.max(1, ms(q.e) - t);
+      return `<p t="${t}" d="${d}" wp="1" ws="1">${sp(q.parts)}</p>` + (c.next && q.next ? `\n<p t="${t}" d="${d}" wp="2" ws="1"><s p="${penOf(c.text, '110')}">${xml(q.next)}</s></p>` : '');
+    }).join('\n');
+    const head = [...pens].map(([key, id]) => { const [cl, fo] = key.split('/'); return `<pen id="${id}" fc="${cl}" fo="${fo}"${back}${edge}${style}/>`; }).join('\n');
+    return `<?xml version="1.0" encoding="utf-8"?>\n<timedtext format="3">\n<head>\n${head}\n<ws id="1" ju="${ju}"/>\n<wp id="1" ap="${row * 3 + col}" ah="${ah}" av="${avMain}"/>\n<wp id="2" ap="${row * 3 + col}" ah="${ah}" av="${avNext}"/>\n</head>\n<body>\n${body}\n</body>\n</timedtext>\n`;
   }
   function srtColour() {
-    return colourCues().map((q, i) => `${i + 1}\n${stamp(q.s, true)} --> ${stamp(q.e, true)}\n${q.parts.map(([t, col]) => `<font color="${col}">${t}</font>`).join(' ')}\n`).join('\n');
+    const c = lyCol(), wrap = (t) => (c.b ? `<b>${t}</b>` : t), wr = (t) => (c.u ? `<u>${t}</u>` : t), wi = (t) => (c.i ? `<i>${t}</i>` : t);
+    return colourCues().map((q, i) => `${i + 1}\n${stamp(q.s, true)} --> ${stamp(q.e, true)}\n${wrap(wi(wr(q.parts.map(([t, col]) => `<font color="${col}">${t}</font>`).join(' '))))}\n`).join('\n');
   }
+  const PREV_FONTS = { 1: '\'Courier New\',monospace', 2: '\'Times New Roman\',serif', 3: '\'Lucida Console\',monospace', 4: 'Roboto,Arial,sans-serif', 5: '\'Comic Sans MS\',cursive', 6: '\'Monotype Corsiva\',\'Apple Chancery\',cursive', 7: 'Arial,sans-serif' };
   function paintColPrev() {
     const el = $('ly-cprev'); if (!el) return; const c = lyCol(), ws = ['I', 'walked', 'along', 'the', 'river'], sung = result?.ly?.style === 'word' ? 2 : 0;
-    el.innerHTML = ws.map((w, i) => `<b style="color:${i < sung ? c.hi : wordCol(c, i, ws.length)}">${w}</b>`).join(' ');
-    const e = c.edge; el.querySelectorAll('b').forEach((b) => { b.style.textShadow = { 3: `-1px -1px 0 ${e},1px -1px 0 ${e},-1px 1px 0 ${e},1px 1px 0 ${e}`, 1: `2px 2px 0 ${e}`, 4: `1px 2px 4px ${e}`, 0: 'none' }[c.et]; });
+    const e = c.edge, shadow = { 3: `-1px -1px 0 ${e},1px -1px 0 ${e},-1px 1px 0 ${e},1px 1px 0 ${e}`, 1: `2px 2px 0 ${e}`, 4: `1px 2px 4px ${e}`, 0: 'none' }[c.et];
+    const box = (inner, op) => `<span style="font-family:${PREV_FONTS[c.fs]};font-size:${(15 * c.sz) / 100}px;${c.fs === '7' ? 'font-variant:small-caps;' : ''}font-weight:${c.b ? 800 : 500};font-style:${c.i ? 'italic' : 'normal'};text-decoration:${c.u ? 'underline' : 'none'};opacity:${op};${c.bo !== '0' ? `background:${c.bg}${Math.round(+c.bo).toString(16).padStart(2, '0')};padding:0 4px;` : ''}text-shadow:${shadow}">${inner}</span>`;
+    el.innerHTML = box(ws.map((w, i) => `<b style="color:${i < sung ? c.hi : wordCol(c, i, ws.length)};font-weight:inherit">${w}</b>`).join(' '), +c.fo / 254) + (c.next ? `<br>${box(`<b style="color:${c.text};font-weight:inherit">under silver skies</b>`, 0.45)}` : '');
+    el.style.textAlign = c.al;
   }
   out.addEventListener('input', (e) => { if (/^ly-c-/.test(e.target.id)) { if (e.target.id === 'ly-c-kind') $('ly-c-text2').hidden = e.target.value !== 'grad'; paintColPrev(); } });
   out.addEventListener('change', (e) => { if (e.target.id === 'ly-c-kind') $('ly-c-text2').hidden = e.target.value !== 'grad'; if (/^ly-c-/.test(e.target.id)) paintColPrev(); });
