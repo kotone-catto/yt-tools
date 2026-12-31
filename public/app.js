@@ -2322,7 +2322,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
 // The browser decodes the file's sound, turns it into small 16 kHz mono pieces of about 30 seconds (cut at
 // quiet moments so words aren't split), and the site's server transcribes each piece with Whisper.
 {
-  let run = 0, result = null, fileBase = 'transcript', fileUrl = null;
+  let run = 0, result = null, fileBase = 'transcript', fileUrl = null, lastDetected = null;
   const out = $('tr-out');
   const stamp = (t, srt = false) => { t = Math.max(0, t); const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), x = Math.floor(t % 60), ms = Math.round((t % 1) * 1000);
     return srt ? `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')},${String(ms).padStart(3, '0')}` : (h ? `${h}:${String(m).padStart(2, '0')}` : m) + ':' + String(x).padStart(2, '0'); };
@@ -2380,41 +2380,63 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     }
     return tidy;
   }
+  // Decode-side clean-up for each kind of audio (see "What's in it").
+  async function render(audio, k) {
+    const rate = 16000;
+    const off = new OfflineAudioContext(1, Math.ceil(audio.duration * rate), rate);
+    const src = off.createBufferSource(); src.buffer = audio;
+    if (k === 'hiband') { const hp = off.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 3900; hp.Q.value = 0.7; const hp2 = off.createBiquadFilter(); hp2.type = 'highpass'; hp2.frequency.value = 3900; hp2.Q.value = 0.7; src.connect(hp); hp.connect(hp2); hp2.connect(off.destination); } // only the sound above ~4 kHz, for detection
+    else if (k === 'song' || k === 'noisy') {
+      // Vocal focus for songs and loud backgrounds: cut the bass and drums that mask voices, keep the voice band, and even out
+      // loud and quiet parts so soft singing and whispers come up to a level Whisper can hear.
+      const hp = off.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 120; hp.Q.value = 0.7;
+      const hp2 = off.createBiquadFilter(); hp2.type = 'highpass'; hp2.frequency.value = 120; hp2.Q.value = 0.7;
+      const lp = off.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 7000; lp.Q.value = 0.7;
+      const presence = off.createBiquadFilter(); presence.type = 'peaking'; presence.frequency.value = 2500; presence.Q.value = 0.9; presence.gain.value = 4;
+      const comp = off.createDynamicsCompressor(); comp.threshold.value = -38; comp.knee.value = 12; comp.ratio.value = 6; comp.attack.value = 0.005; comp.release.value = 0.2;
+      const gain = off.createGain(); gain.gain.value = 2.2;
+      src.connect(hp); hp.connect(hp2); hp2.connect(presence); presence.connect(lp); lp.connect(comp); comp.connect(gain); gain.connect(off.destination);
+    } else if (k === 'quiet' || k === 'phone') {
+      // Lift soft or uneven speech: even out the level and bring quiet parts up (phone audio also loses its rumble).
+      const hp = off.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = k === 'phone' ? 150 : 80;
+      const comp = off.createDynamicsCompressor(); comp.threshold.value = k === 'quiet' ? -45 : -35; comp.knee.value = 10; comp.ratio.value = k === 'quiet' ? 8 : 5; comp.attack.value = 0.004; comp.release.value = 0.25;
+      const gain = off.createGain(); gain.gain.value = k === 'quiet' ? 3 : 2;
+      src.connect(hp); hp.connect(comp); comp.connect(gain); gain.connect(off.destination);
+    } else src.connect(off.destination);
+    src.start();
+    return (await off.startRendering()).getChannelData(0);
+  }
+  // "Detect it for me": look at the sound itself. Loudness in 50 ms steps gives the voice level (the loud end) and
+  // the background (the quiet end); how much sound is above 3.6 kHz tells a phone line apart from a normal recording.
+  function detectKind(d, hb, rate) {
+    const step = Math.round(rate * 0.05), lv = [];
+    for (let i = 0; i + step <= d.length; i += step) { let e = 0; for (let j = i; j < i + step; j += 2) e += d[j] * d[j]; lv.push(10 * Math.log10(e / (step / 2) + 1e-10)); }
+    if (lv.length < 20) return 'talk';
+    const sorted = [...lv].sort((a, b) => a - b), q = (p) => sorted[Math.floor((sorted.length - 1) * p)];
+    const voice = q(0.9), floor = q(0.15), gap = voice - floor;
+    let hi = 0, all = 0; for (let i = 0; i < d.length; i += 3) { all += d[i] * d[i]; hi += hb[i] * hb[i]; }
+    const hiShare = hi / (all + 1e-12); // phone lines carry almost nothing above 3.4 kHz
+    if (voice < -34) return 'quiet';
+    if (floor > -42 && gap < 16) return 'noisy';
+    if (hiShare < 0.008) return 'phone';
+    return 'talk';
+  }
   async function go(file) {
     if (!file) return;
     const lyricLines = lyricsTask() ? $('tr-lyrics').value.split('\n').map((l) => l.trim()).filter(Boolean) : null;
     if (lyricLines && !lyricLines.length) { out.innerHTML = '<p class="err">Paste the song’s lyrics first, one lyric line per line.</p>'; $('tr-lyrics').focus(); return; }
     if (fileUrl) URL.revokeObjectURL(fileUrl); fileUrl = URL.createObjectURL(file);
     const lyricWords = lyricLines ? lyricLines.join(' ').split(/\s+/) : null, heard = [];
-    const me = ++run; result = null; fileBase = file.name.replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').slice(0, 60) || 'transcript';
+    let detected = null; const me = ++run; result = null; fileBase = file.name.replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').slice(0, 60) || 'transcript';
     const status = (html) => { if (me === run) out.innerHTML = html; };
     status(`<p class="wait">Reading the sound from “${esc(file.name)}”…</p>`);
     let data, rate = 16000;
     try {
       const ac = new (window.AudioContext || window.webkitAudioContext)();
       const audio = await ac.decodeAudioData(await file.arrayBuffer()); ac.close?.();
-      const off = new OfflineAudioContext(1, Math.ceil(audio.duration * rate), rate);
-      const src = off.createBufferSource(); src.buffer = audio;
-      const k = kind();
-      if (k === 'song' || k === 'noisy') {
-        // Vocal focus for songs and loud backgrounds: cut the bass and drums that mask voices, keep the voice band, and even out
-        // loud and quiet parts so soft singing and whispers come up to a level Whisper can hear.
-        const hp = off.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 120; hp.Q.value = 0.7;
-        const hp2 = off.createBiquadFilter(); hp2.type = 'highpass'; hp2.frequency.value = 120; hp2.Q.value = 0.7;
-        const lp = off.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 7000; lp.Q.value = 0.7;
-        const presence = off.createBiquadFilter(); presence.type = 'peaking'; presence.frequency.value = 2500; presence.Q.value = 0.9; presence.gain.value = 4;
-        const comp = off.createDynamicsCompressor(); comp.threshold.value = -38; comp.knee.value = 12; comp.ratio.value = 6; comp.attack.value = 0.005; comp.release.value = 0.2;
-        const gain = off.createGain(); gain.gain.value = 2.2;
-        src.connect(hp); hp.connect(hp2); hp2.connect(presence); presence.connect(lp); lp.connect(comp); comp.connect(gain); gain.connect(off.destination);
-      } else if (k === 'quiet' || k === 'phone') {
-        // Lift soft or uneven speech: even out the level and bring quiet parts up (phone audio also loses its rumble).
-        const hp = off.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = k === 'phone' ? 150 : 80;
-        const comp = off.createDynamicsCompressor(); comp.threshold.value = k === 'quiet' ? -45 : -35; comp.knee.value = 10; comp.ratio.value = k === 'quiet' ? 8 : 5; comp.attack.value = 0.004; comp.release.value = 0.25;
-        const gain = off.createGain(); gain.gain.value = k === 'quiet' ? 3 : 2;
-        src.connect(hp); hp.connect(comp); comp.connect(gain); gain.connect(off.destination);
-      } else src.connect(off.destination);
-      src.start();
-      data = (await off.startRendering()).getChannelData(0);
+      let k = kind();
+      if (k === 'auto') { const plain = await render(audio, 'talk'); k = detectKind(plain, await render(audio, 'hiband'), rate); detected = k; data = k === 'talk' ? plain : await render(audio, k); }
+      else data = await render(audio, k);
       if (k !== 'talk' && k !== 'interview' && k !== 'lesson') { let peak = 0; for (let i = 0; i < data.length; i += 4) peak = Math.max(peak, Math.abs(data[i])); if (peak > 0.99) { const g = 0.98 / peak; for (let i = 0; i < data.length; i++) data[i] *= g; } } // no clipping
     } catch { status('<p class="err">Couldn’t read any sound from that file. Try an MP4, MOV, WebM, MP3, M4A or WAV file.</p>'); return; }
     const secs = data.length / rate, mins = secs / 60;
@@ -2432,7 +2454,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
           const hint = { interview: 'A conversation between people.', lesson: 'A tutorial explaining a topic step by step.' }[kind()] || '';
           const words = [hint, $('tr-words').value.trim()].filter(Boolean).join(' '), prev = lyricWords ? lyricWords.slice(Math.max(0, lyricPos(lyricWords, heard) - 3), lyricPos(lyricWords, heard) + 55).join(' ') : text.length ? text[text.length - 1].slice(-220) : '';
           const mixed = lsel === 'mixed', useLang = mixed ? '' : lsel || lang;
-          const qs = new URLSearchParams({ mode: kind(), ...(useLang ? { lang: useLang } : {}), ...($('tr-translate').checked ? { task: 'translate' } : {}), ...(words || prev ? { prompt: [words, prev].filter(Boolean).join('. ') } : {}) });
+          const qs = new URLSearchParams({ mode: detected || kind(), ...(useLang ? { lang: useLang } : {}), ...($('tr-translate').checked ? { task: 'translate' } : {}), ...(words || prev ? { prompt: [words, prev].filter(Boolean).join('. ') } : {}) });
           const res = await fetch('/api/transcribe?' + qs, { method: 'POST', body: blob, headers: { 'content-type': 'audio/wav' } });
           const j = await res.json().catch(() => ({}));
           if (j.ok) r = j; else if (j.code === 'ai-quota' || j.code === 'visitor-limit' || tries) { status(`<p class="err">${esc(j.error || 'The transcription service didn’t answer.')}</p>${segs.length ? '<p class="muted">Here’s what was done before it stopped:</p>' : ''}`); if (segs.length) finish(segs, text, [...langs].join(','), true); return; }
@@ -2446,6 +2468,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
       text.push(r.text.trim());
       r.segments.forEach((x) => (x.words || []).forEach((w) => heard.push({ w: w[0].trim(), s: w[1] + off, e: w[2] + off })));
     }
+    lastDetected = detected;
     if (lyricLines) return finishLyrics(lyricLines, heard, [...langs].join(','), secs);
     finish(segs, text, [...langs].join(','), false);
   }
@@ -2542,7 +2565,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     result = { segs: segs.filter((x) => x.text), lang };
     const words = result.segs.reduce((t, x) => t + x.text.split(/\s+/).filter(Boolean).length, 0);
     const head = $('tr-out').querySelector('.err')?.outerHTML || '';
-    out.innerHTML = `${partial ? head : ''}<p class="muted tr-sum">${words.toLocaleString()} words${lang ? ` · ${esc(lang.split(',').map((c) => { try { return new Intl.DisplayNames([navigator.language || 'en'], { type: 'language' }).of(c === 'jw' ? 'jv' : c); } catch { return c; } }).join(', '))}` : ''}${$('tr-translate').checked ? ' · translated into English' : ''}</p>
+    out.innerHTML = `${partial ? head : ''}<p class="muted tr-sum">${words.toLocaleString()} words${lang ? ` · ${esc(lang.split(',').map((c) => { try { return new Intl.DisplayNames([navigator.language || 'en'], { type: 'language' }).of(c === 'jw' ? 'jv' : c); } catch { return c; } }).join(', '))}` : ''}${$('tr-translate').checked ? ' · translated into English' : ''}${lastDetected ? ` · sounded like: ${esc(KIND_NAMES[lastDetected])}` : ''}</p>
       <div class="tr-cols">
         <div><div class="copyrow"><h3>With times</h3><button type="button" class="copy" data-tr="copy-times">Copy</button></div><div class="tr-text" id="tr-text"></div></div>
         <div><div class="copyrow"><h3>Plain text</h3><button type="button" class="copy" data-tr="copy-plain">Copy</button></div><div class="tr-text tr-plain" id="tr-plain"></div></div>
@@ -2559,6 +2582,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
   const lyricsTask = () => document.querySelector('#tr-task .on')?.dataset.trtask === 'lyrics';
   const song = () => lyricsTask(); // songs are handled on the Sync lyrics page
   const kind = () => (lyricsTask() ? 'song' : $('tr-mode').value);
+  const KIND_NAMES = { talk: 'clear talking', noisy: 'talking over a loud background', quiet: 'a quiet voice or whispers', phone: 'a phone call or rough recording' };
   const plain = (times) => (!times && result.ly ? result.ly.lines.map((l) => l.text).join('\n') : result.segs.map((x) => (times ? `[${stamp(x.start)}] ` : '') + x.text).join(times || song() ? '\n' : ' '));
   // LRC: [mm:ss.xx] per line, the format music players and lyric videos use.
   const lrcStamp = (t) => { t = Math.max(0, t); const m = Math.floor(t / 60), x = (t % 60).toFixed(2).padStart(5, '0'); return `[${String(m).padStart(2, '0')}:${x}]`; };
