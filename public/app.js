@@ -2460,12 +2460,13 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     const lines = lyricLines.map((text, li) => { const idx = L.map((x, i) => (x.li === li ? i : -1)).filter((i) => i >= 0); return { text, words: idx.map((i) => ({ w: L[i].w, t: timeOf(i) })), start: timeOf(idx[0]) }; });
     lines.forEach((l, i) => { const nx = lines[i + 1]; const lastW = l.words[l.words.length - 1].t; l.end = Math.max(l.start + 0.5, Math.min(nx ? nx.start - 0.05 : secs, lastW + 2)); });
     const matched = ok.length / Math.max(1, L.length);
-    result = { segs: [], lang, ly: { lines, shift: 0, matched } };
+    result = { segs: [], lang, ly: { lines, shift: 0, matched, style: 'line' } };
     syncSegs();
     const q = matched >= 0.75 ? ['good', 'Great match'] : matched >= 0.45 ? ['fair', 'Good match, worth a quick check'] : ['poor', 'Hard to hear the lyrics clearly; check the times'];
     out.innerHTML = `<p class="tr-sum"><span class="pill ${q[0] === 'good' ? 'monetized' : q[0] === 'fair' ? 'likely' : 'unlikely'}">${q[1]}</span> <span class="muted">${Math.round(matched * 100)}% of your lyrics’ words were heard and placed exactly; the rest sit between them. Play it and fix anything that’s off.</span></p>
       <div class="ly-player"><audio id="ly-audio" controls preload="auto" src="${fileUrl}"></audio>
         <label class="ly-shift">Move all lines <input type="range" id="ly-shift" min="-2" max="2" step="0.05" value="0"><b id="ly-shift-v">0.00 s</b></label></div>
+      <div class="ly-style"><span>Timing</span><div class="seg mini" id="ly-style" role="group" aria-label="Line by line or word by word"><button type="button" data-ly-style="line" class="on">Line by line</button><button type="button" data-ly-style="word">Word by word</button></div><span class="muted" id="ly-style-note">Each line lights up when it’s sung; downloads have one entry per line.</span></div>
       <p class="muted ly-help">Click a line to jump there. While it plays, click a line’s time to set it to “now”, or use − / + to nudge it by a tenth of a second.</p>
       <ol class="ly-lines" id="ly-lines"></ol>
       <div class="tr-cols ly-copy"><div class="copyrow"><h3>Timed lyrics</h3><button type="button" class="copy" data-tr="copy-times">Copy</button></div><div class="copyrow"><h3>Plain lyrics</h3><button type="button" class="copy" data-tr="copy-plain">Copy</button></div></div>
@@ -2473,12 +2474,17 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     drawLyLines();
   }
   // Apply the global shift and copy lyric lines into result.segs (what every export reads).
-  function syncSegs() { const ly = result.ly; result.segs = ly.lines.map((l) => ({ start: Math.max(0, l.start + ly.shift), end: Math.max(0, l.end + ly.shift), text: l.text })); }
+  function syncSegs() {
+    const ly = result.ly, sh = (t) => Math.max(0, t + ly.shift);
+    result.segs = ly.style === 'word'
+      ? ly.lines.flatMap((l) => l.words.map((w, i) => ({ start: sh(w.t), end: sh(i + 1 < l.words.length ? l.words[i + 1].t : l.end), text: w.w })))
+      : ly.lines.map((l) => ({ start: sh(l.start), end: sh(l.end), text: l.text }));
+  }
   function drawLyLines() {
     const box = $('ly-lines'); if (!box) return;
     box.innerHTML = result.ly.lines.map((l, i) => `<li data-ly="${i}"><button type="button" class="ly-t" data-ly-set="${i}" title="Set to the song’s current time">${lrcStamp(l.start + result.ly.shift).slice(1, -1)}</button>
       <button type="button" class="ly-n" data-ly-nudge="${i}" data-by="-0.1" aria-label="Earlier">−</button><button type="button" class="ly-n" data-ly-nudge="${i}" data-by="0.1" aria-label="Later">+</button>
-      <span class="ly-txt" data-ly-seek="${i}">${esc(l.text)}</span></li>`).join('');
+      <span class="ly-txt" data-ly-seek="${i}">${result.ly.style === 'word' ? l.words.map((w, k) => `<span class="ly-w" data-w="${k}">${esc(w.w)}</span>`).join(' ') : esc(l.text)}</span></li>`).join('');
   }
   // keep each line's end just before the next line starts after an edit
   function fixEnds() { const ls = result.ly.lines; ls.forEach((l, i) => { const nx = ls[i + 1]; if (nx && l.end > nx.start - 0.05) l.end = Math.max(l.start + 0.3, nx.start - 0.05); if (l.end < l.start + 0.3) l.end = l.start + 0.3; }); }
@@ -2489,6 +2495,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     const t = a.currentTime - result.ly.shift; let cur = -1;
     result.ly.lines.forEach((l, i) => { if (t >= l.start - 0.02) cur = i; });
     document.querySelectorAll('#ly-lines li').forEach((li, i) => li.classList.toggle('now', i === cur));
+    if (result.ly.style === 'word') document.querySelectorAll('#ly-lines li').forEach((li, i) => { const ws = result.ly.lines[i].words; li.querySelectorAll('.ly-w').forEach((sp, k) => { sp.classList.toggle('sung', i < cur || (i === cur && t >= ws[k].t - 0.02)); sp.classList.toggle('on', i === cur && t >= ws[k].t - 0.02 && (k + 1 >= ws.length || t < ws[k + 1].t - 0.02)); }); });
     if (!a.paused) lyRaf = requestAnimationFrame(lyFollow);
   }
   out.addEventListener('play', (e) => { if (e.target.id === 'ly-audio') { cancelAnimationFrame(lyRaf); lyFollow(); } }, true);
@@ -2499,6 +2506,8 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     const a = $('ly-audio');
     const set = e.target.closest('[data-ly-set]'); if (set && a) { moveLine(+set.dataset.lySet, a.currentTime - result.ly.shift); return; }
     const nd = e.target.closest('[data-ly-nudge]'); if (nd) { const i = +nd.dataset.lyNudge; moveLine(i, Math.max(0, result.ly.lines[i].start + Number(nd.dataset.by))); return; }
+    const st = e.target.closest('[data-ly-style]');
+    if (st) { result.ly.style = st.dataset.lyStyle; document.querySelectorAll('#ly-style [data-ly-style]').forEach((x) => x.classList.toggle('on', x === st)); $('ly-style-note').textContent = result.ly.style === 'word' ? 'Each word lights up as it’s sung; downloads are timed word by word (LRC becomes karaoke LRC).' : 'Each line lights up when it’s sung; downloads have one entry per line.'; syncSegs(); drawLyLines(); lyFollow(); return; }
     const sk = e.target.closest('[data-ly-seek]'); if (sk && a) { a.currentTime = Math.max(0, result.ly.lines[+sk.dataset.lySeek].start + result.ly.shift - 0.15); a.play(); }
   });
   function finish(segs, text, lang, partial) {
@@ -2521,7 +2530,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
   }
   const lyricsTask = () => document.querySelector('#tr-task .on')?.dataset.trtask === 'lyrics';
   const song = () => lyricsTask() || $('tr-mode').value === 'song';
-  const plain = (times) => result.segs.map((x) => (times ? `[${stamp(x.start)}] ` : '') + x.text).join(times || song() ? '\n' : ' ');
+  const plain = (times) => (!times && result.ly ? result.ly.lines.map((l) => l.text).join('\n') : result.segs.map((x) => (times ? `[${stamp(x.start)}] ` : '') + x.text).join(times || song() ? '\n' : ' '));
   // LRC: [mm:ss.xx] per line, the format music players and lyric videos use.
   const lrcStamp = (t) => { t = Math.max(0, t); const m = Math.floor(t / 60), x = (t % 60).toFixed(2).padStart(5, '0'); return `[${String(m).padStart(2, '0')}:${x}]`; };
   // Every download format: [file extension, contents].
@@ -2531,15 +2540,17 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     txt: () => ['txt', plain(false) + '\n'],
     times: () => ['txt', plain(true) + '\n'],
     srt: () => ['srt', srt()],
-    vtt: () => ['vtt', 'WEBVTT\n\n' + result.segs.map((x) => `${vttStamp(x.start)} --> ${vttStamp(Math.max(x.end, x.start + 0.5))}\n${x.text}\n`).join('\n')],
-    lrc: () => ['lrc', lrc()],
+    vtt: () => ['vtt', 'WEBVTT\n\n' + result.segs.map((x, i) => `${vttStamp(x.start)} --> ${vttStamp(cueEnd(i))}\n${x.text}\n`).join('\n')],
+    lrc: () => (result.ly?.style === 'word' ? TR_MAKE.elrc() : ['lrc', lrc()]),
     // Enhanced LRC: each line, then each word with its own time, for karaoke-style lyric videos.
     elrc: () => ['lrc', [`[ti:${fileBase.replace(/[-_]+/g, ' ')}]`, '[by:YT Tools lyrics sync]', ...(result.ly ? result.ly.lines.map((l) => lrcStamp(l.start + result.ly.shift) + l.words.map((w) => `<${lrcStamp(w.t + result.ly.shift).slice(1, -1)}>${w.w}`).join(' ')) : result.segs.map((x) => lrcStamp(x.start) + x.text))].join('\n') + '\n'],
     csv: () => ['csv', '\ufeff' + ['start_seconds,end_seconds,start,text', ...result.segs.map((x) => [x.start.toFixed(2), x.end.toFixed(2), stamp(x.start), csvCell(x.text)].join(','))].join('\n') + '\n'],
     json: () => ['json', JSON.stringify({ language: result.lang, segments: result.segs.map((x) => ({ start: +x.start.toFixed(2), end: +x.end.toFixed(2), text: x.text })), text: plain(false) }, null, 2)],
   };
-  const lrc = () => [`[ti:${fileBase.replace(/[-_]+/g, ' ')}]`, '[by:YT Tools transcript]', ...result.segs.map((x) => lrcStamp(x.start) + x.text)].join('\n') + '\n';
-  const srt = () => result.segs.map((x, i) => `${i + 1}\n${stamp(x.start, true)} --> ${stamp(Math.max(x.end, x.start + 0.5), true)}\n${x.text}\n`).join('\n');
+  const lrc = () => result.ly ? [`[ti:${fileBase.replace(/[-_]+/g, ' ')}]`, '[by:YT Tools lyrics sync]', ...result.ly.lines.map((l) => lrcStamp(l.start + result.ly.shift) + l.text)].join('\n') + '\n' : [`[ti:${fileBase.replace(/[-_]+/g, ' ')}]`, '[by:YT Tools transcript]', ...result.segs.map((x) => lrcStamp(x.start) + x.text)].join('\n') + '\n';
+  // a cue's end: at least a short moment on screen, but never past the next cue's start
+  const cueEnd = (i) => { const x = result.segs[i], nx = result.segs[i + 1], minDur = result.ly?.style === 'word' ? 0.1 : 0.5; let e = Math.max(x.end, x.start + minDur); if (nx) e = Math.min(e, Math.max(x.start + 0.05, nx.start)); return e; };
+  const srt = () => result.segs.map((x, i) => `${i + 1}\n${stamp(x.start, true)} --> ${stamp(cueEnd(i), true)}\n${x.text}\n`).join('\n');
   const save = (name, body) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([body], { type: 'text/plain;charset=utf-8' })); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
   out.addEventListener('click', (e) => {
     if (e.target.closest('[data-tr-stop]')) { run++; out.innerHTML = '<p class="muted">Stopped.</p>'; return; }
