@@ -44,6 +44,9 @@ Add these as plain-text variables in the same place (Settings → Variables and 
 | `SITE_NAME` | The name at the top of the panel (default “YT Tools”). |
 | `CREDIT` | The credit line (default “Made with love by catto”). Set it to empty to hide it. |
 | `TIME_BADGES` | `search` shows the video-length badge only in channel search and Outliers. Leave it unset for a badge on every thumbnail. |
+| `VISITOR_LIMITS` | `on` turns on fair-use limits per visitor per day, so one person can't use up the shared free allowances. Off unless set. Counts are kept in the edge cache under a daily-changing hash of the visitor's IP (no IPs stored), and reset at midnight UTC. |
+| `LIMIT_LOOKUPS` | With limits on: YouTube checks (channel, video, outliers, searches, keyword checks) per visitor per day. Default 150. |
+| `LIMIT_TRANSCRIBE_MINUTES` | With limits on: minutes of transcription per visitor per day. Default 20. |
 
 The free API quota is 10,000 units a day: a channel check uses about 4, a video about 5, an outlier topic search about 102.
 

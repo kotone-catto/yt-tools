@@ -93,6 +93,31 @@ async function imageRelay(u, dl = null) {
   return new Response(r.body, { headers });
 }
 
+// ---------- fair-use limits per visitor (off unless VISITOR_LIMITS=on in Cloudflare) ----------
+// Counts per visitor per day: requests that use the YouTube allowance, and transcription minutes.
+// A visitor is a daily-changing hash of their IP (the IP itself is never stored); counts live in the
+// edge cache, so they cost nothing. Resets at midnight UTC.
+const COSTLY = new Set(['/api/channel', '/api/video', '/api/outliers', '/api/uploads', '/api/competition', '/api/rank', '/api/search', '/api/topchannels', '/api/chansearch']);
+async function visitorKey(request) {
+  const ip = request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || 'unknown';
+  const day = new Date().toISOString().slice(0, 10);
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(day + '|' + ip));
+  return day + '/' + [...new Uint8Array(h)].slice(0, 10).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+async function useAllowance(request, env, kind, amount) {
+  if (env.VISITOR_LIMITS !== 'on' || typeof caches === 'undefined') return null;
+  const max = kind === 'lookups' ? Number(env.LIMIT_LOOKUPS) || 150 : (Number(env.LIMIT_TRANSCRIBE_MINUTES) || 20) * 60;
+  const key = new Request(`https://limits.internal/${await visitorKey(request)}/${kind}`);
+  const cache = caches.default, hit = await cache.match(key), used = hit ? Number(await hit.text()) || 0 : 0;
+  if (used + amount > max) {
+    const what = kind === 'lookups' ? `${max} checks` : `${Math.round(max / 60)} minutes of transcription`;
+    return json({ ok: false, code: 'visitor-limit', error: `You’ve reached today’s fair-use limit on this site (${what} a day). It resets at midnight UTC.` }, 429);
+  }
+  const secsLeft = Math.max(60, Math.ceil((Date.parse(new Date().toISOString().slice(0, 10) + 'T24:00:00Z') - Date.now()) / 1000));
+  await cache.put(key, new Response(String(used + amount), { headers: { 'cache-control': `public, max-age=${secsLeft}` } }));
+  return null;
+}
+
 // Transcript tool: one short piece of audio (16 kHz mono WAV, cut up in the browser) in, timed text out.
 // Uses Cloudflare Workers AI's Whisper. Pieces are capped at about 70 seconds, so each request stays small.
 const WHISPER = '@cf/openai/whisper-large-v3-turbo';
@@ -103,6 +128,8 @@ async function transcribe(request, env) {
   if (len > 3_000_000) return json({ ok: false, error: 'That piece of audio is too long. Try again.' }, 413);
   const body = await request.arrayBuffer();
   if (body.byteLength < 1000 || body.byteLength > 3_000_000) return json({ ok: false, error: 'That piece of audio is empty or too long.' }, 400);
+  const limited = await useAllowance(request, env, 'transcribe', Math.ceil((body.byteLength - 44) / 32000)); // 16 kHz mono 16-bit = 32,000 bytes a second
+  if (limited) return limited;
   const u = new URL(request.url), lang = (u.searchParams.get('lang') || '').toLowerCase();
   // Context for accuracy: names/words to get right, plus the end of the previous piece (Whisper's initial_prompt).
   const prompt = (u.searchParams.get('prompt') || '').replace(/\s+/g, ' ').trim().slice(0, 400);
@@ -133,6 +160,7 @@ export async function handle(request, env = {}, ctx = null) {
   if (url.pathname === '/api/transcribe') return transcribe(request, env);
   const route = ROUTES[url.pathname];
   if (!route) return null; // not an API call: static files are served elsewhere
+  if (COSTLY.has(url.pathname)) { const limited = await useAllowance(request, env, 'lookups', 1); if (limited) return limited; }
   const raw = url.searchParams.get('url');
   try {
     if (url.pathname === '/api/suggest') {

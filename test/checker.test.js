@@ -452,3 +452,21 @@ test('transcribe: sends audio, language and hint words to Whisper; friendly erro
   const q = await handle(new Request('https://x/api/transcribe', { method: 'POST', body }), quota);
   assert.equal(q.status, 429); assert.equal((await q.json()).code, 'ai-quota');
 });
+
+test('visitor limits: off by default; when on, counts checks per visitor and stops at the limit', async () => {
+  const { handle } = await import('../src/handler.js');
+  const store = new Map();
+  globalThis.caches = { default: { match: async (r) => (store.has(r.url) ? new Response(store.get(r.url)) : undefined), put: async (r, res) => { store.set(r.url, await res.text()); } } };
+  try {
+    const req = (ip) => new Request('https://x/api/channel?url=@x', { headers: { 'cf-connecting-ip': ip } });
+    // off: no counting at all (the request then fails for lack of an API key, which is fine here)
+    await handle(req('1.1.1.1'), {}); assert.equal([...store.keys()].filter((k) => k.includes('limits.internal')).length, 0);
+    const env = { VISITOR_LIMITS: 'on', LIMIT_LOOKUPS: '2' };
+    const s1 = (await handle(req('1.1.1.1'), env)).status, s2 = (await handle(req('1.1.1.1'), env)).status, r3 = await handle(req('1.1.1.1'), env);
+    assert.notEqual(s1, 429); assert.notEqual(s2, 429); assert.equal(r3.status, 429); assert.equal((await r3.json()).code, 'visitor-limit');
+    assert.notEqual((await handle(req('2.2.2.2'), env)).status, 429, 'another visitor has their own count');
+    assert.ok([...store.keys()].every((k) => !k.includes('1.1.1.1')), 'IP addresses are not stored');
+    const free = await handle(new Request('https://x/api/config', { headers: { 'cf-connecting-ip': '1.1.1.1' } }), env);
+    assert.equal(free.status, 200, 'free things are never limited');
+  } finally { delete globalThis.caches; }
+});
