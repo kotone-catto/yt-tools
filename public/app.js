@@ -2349,7 +2349,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
   function fixStart(word, start, end) {
     // a character of Japanese, Chinese, Thai… is a whole syllable, so it counts as about three letters
     const plain = word.replace(/[^\p{L}\p{N}]/gu, ''), syl = (plain.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/gu) || []).length;
-    const chars = plain.length + syl * 2 || 1, longest = Math.max(0.6, chars * 0.13);
+    const chars = plain.length + syl * 2 || 1, longest = Math.max(0.4, chars * 0.13);
     return end - start > longest ? end - Math.min(0.55, Math.max(0.18, chars * 0.08)) : start;
   }
   // Rebuild lines from word timings so each line starts exactly when it's said: break at the end of a sentence,
@@ -2456,7 +2456,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
           // Songs with lyrics: show Whisper the stretch of lyrics it's most likely hearing next (where the alignment so far reached).
           const hint = { interview: 'A conversation between people.', lesson: 'A tutorial explaining a topic step by step.' }[kind()] || '';
           const words = [hint, $('tr-words').value.trim()].filter(Boolean).join(' '), prev = lyricWords ? joinToks(lyricWords.slice(Math.max(0, lyricPos(lyricWords, heard) - 3), lyricPos(lyricWords, heard) + 55)) : text.length ? text[text.length - 1].slice(-220) : '';
-          const mixed = lsel === 'mixed', useLang = mixed ? '' : lsel || lyricLang || lang;
+          const mixed = lsel === 'mixed' || (!lsel && lyricLang === 'mixed'), useLang = mixed ? '' : lsel || lyricLang || lang;
           const qs = new URLSearchParams({ mode: detected || kind(), ...(useLang ? { lang: useLang } : {}), ...($('tr-translate').checked ? { task: 'translate' } : {}), ...(words || prev ? { prompt: [words, prev].filter(Boolean).join('. ') } : {}) });
           const res = await fetch('/api/transcribe?' + qs, { method: 'POST', body: blob, headers: { 'content-type': 'audio/wav' } });
           const j = await res.json().catch(() => ({}));
@@ -2503,9 +2503,12 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
   // The song's language from its lyrics' writing system, for scripts that point to one language.
   function langFromText(t) {
     const n = (re) => (t.match(re) || []).length, total = n(/\p{L}/gu) || 1;
+    const latin = n(/\p{Script=Latin}/gu) / total;
+    if (latin > 0.1 && latin < 0.9) return 'mixed'; // e.g. Korean or Japanese lyrics with English lines
     if (n(/[\p{Script=Hiragana}\p{Script=Katakana}]/gu) / total > 0.05) return 'ja';
     const share = [['ko', /\p{Script=Hangul}/gu], ['zh', /\p{Script=Han}/gu], ['th', /\p{Script=Thai}/gu], ['lo', /\p{Script=Lao}/gu], ['km', /\p{Script=Khmer}/gu], ['my', /\p{Script=Myanmar}/gu], ['ka', /\p{Script=Georgian}/gu], ['hy', /\p{Script=Armenian}/gu], ['el', /\p{Script=Greek}/gu], ['he', /\p{Script=Hebrew}/gu], ['am', /\p{Script=Ethiopic}/gu], ['bn', /\p{Script=Bengali}/gu], ['ta', /\p{Script=Tamil}/gu], ['te', /\p{Script=Telugu}/gu], ['kn', /\p{Script=Kannada}/gu], ['ml', /\p{Script=Malayalam}/gu], ['gu', /\p{Script=Gujarati}/gu], ['pa', /\p{Script=Gurmukhi}/gu], ['si', /\p{Script=Sinhala}/gu], ['bo', /\p{Script=Tibetan}/gu]];
-    for (const [code, re] of share) if (n(re) / total > 0.5) return code;
+    // only when nearly all the lyrics are in that script: songs mixing languages (Korean and English…) are left open
+    for (const [code, re] of share) if (n(re) / total > 0.9) return code;
     return null; // Latin, Cyrillic, Arabic, Devanagari… are shared by several languages: let the transcriber tell
   }
   const norm = (w) => fold(w).replace(/[^\p{L}\p{N}']+/gu, '').replace(/'/g, '');
@@ -2544,7 +2547,20 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
       if (hi) return Math.max(0, hi[1] - (hi[0] - i) * 0.4);
       return Math.min(secs, lo[1] + (i - lo[0]) * 0.4);
     };
+    const anchored = new Set(ok.map((a) => a[0]));
+    // where the singer starts a phrase: a heard word after a pause of half a second or more
+    const phrase = heard.filter((h, k) => k === 0 || h.s - heard[k - 1].e >= 0.5).map((h) => h.s);
     const lines = parsed.map((pl, li) => { const idx = L.map((x, i) => (x.li === li ? i : -1)).filter((i) => i >= 0); const words = idx.map((i) => { const { li: _l, ...t } = L[i]; return { ...t, t: timeOf(i) }; }); return { text: pl.text, words, start: words[0].t }; });
+    // A line's opening words can get matched to the same words at the end of the line before (a repeated word heard once).
+    // If a phrase starts between the line's start and its next placed word, the line really starts there.
+    lines.forEach((l, li) => {
+      const idx = L.map((x, i) => (x.li === li ? i : -1)).filter((i) => i >= 0);
+      const nk = idx.findIndex((gi, k) => k > 0 && anchored.has(gi)); if (nk < 1) return;
+      const nextT = l.words[nk].t, P = phrase.filter((t) => t > l.start + 0.8 && t <= nextT + 0.05).pop();
+      if (P == null) return;
+      for (let k = 0; k < nk; k++) l.words[k].t = P + ((nextT - P) * k) / nk;
+      l.start = l.words[0].t;
+    });
     // a furigana group keeps one time (its first character's) so it lights up as a whole
     lines.forEach((l) => l.words.forEach((w, k) => { if (w.gid && !w.rd) w.t = l.words[k - 1].t; }));
     lines.forEach((l, i) => { const nx = lines[i + 1]; const lastW = l.words[l.words.length - 1].t; l.end = Math.max(l.start + 0.5, Math.min(nx ? nx.start - 0.05 : secs, lastW + 2)); });
