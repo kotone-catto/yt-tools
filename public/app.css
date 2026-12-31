@@ -905,3 +905,6 @@ select option:checked{background-color:var(--accent);color:#fff}
 .ly-colors select{min-height:30px;padding:2px 26px 2px 10px;font-size:13px;width:auto}.ly-colors input[type=color][hidden]{display:none}
 .ly-more{margin:8px 0 2px}.ly-more summary{cursor:pointer;font-size:13px;font-weight:700;color:var(--accent);padding:4px 0}.ly-more .ly-colors{margin-top:6px}
 .ly-colors input[type=checkbox]{width:16px;height:16px;min-height:0;margin:0}.ly-cprev{line-height:1.5;min-width:150px}
+.ly-xy{display:flex;gap:10px}.ly-xy[hidden]{display:none}.ly-xy input[type=range]{width:110px;padding:0;min-height:0;border:0;background:none;accent-color:var(--accent)}
+.ly-lines li:has(.ly-lc){grid-template-columns:auto auto auto auto minmax(0,1fr)}.ly-lc{width:26px;height:24px;min-height:0;padding:1px;border-radius:6px;cursor:pointer}
+.ly-ruby{display:block;font-size:12px}.ly-warn{color:#b26b00}:root[data-theme=dark] .ly-warn{color:#ffb547}@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .ly-warn{color:#ffb547}}

@@ -2347,7 +2347,9 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
   // Whisper quirk: the first word after a pause often gets a start time that stretches back over the silence
   // (its end time is right). If a word lasts far longer than a word that size can, start it just before its end.
   function fixStart(word, start, end) {
-    const chars = word.replace(/[^\p{L}\p{N}]/gu, '').length || 1, longest = Math.max(0.6, chars * 0.13);
+    // a character of Japanese, Chinese, Thai… is a whole syllable, so it counts as about three letters
+    const plain = word.replace(/[^\p{L}\p{N}]/gu, ''), syl = (plain.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/gu) || []).length;
+    const chars = plain.length + syl * 2 || 1, longest = Math.max(0.6, chars * 0.13);
     return end - start > longest ? end - Math.min(0.55, Math.max(0.18, chars * 0.08)) : start;
   }
   // Rebuild lines from word timings so each line starts exactly when it's said: break at the end of a sentence,
@@ -2426,7 +2428,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     const lyricLines = lyricsTask() ? $('tr-lyrics').value.split('\n').map((l) => l.trim()).filter(Boolean) : null;
     if (lyricLines && !lyricLines.length) { out.innerHTML = '<p class="err">Paste the song’s lyrics first, one lyric line per line.</p>'; $('tr-lyrics').focus(); return; }
     if (fileUrl) URL.revokeObjectURL(fileUrl); fileUrl = URL.createObjectURL(file);
-    const lyricWords = lyricLines ? lyricLines.join(' ').split(/\s+/) : null, heard = [];
+    const lyricWords = lyricLines ? lyricLines.flatMap((l, i) => parseLyricLine(l).toks.map((t, k) => (k === 0 && i ? { ...t, sp: true } : t))) : null, heard = [];
     let detected = null; const me = ++run; result = null; fileBase = file.name.replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').slice(0, 60) || 'transcript';
     const status = (html) => { if (me === run) out.innerHTML = html; };
     status(`<p class="wait">Reading the sound from “${esc(file.name)}”…</p>`);
@@ -2452,7 +2454,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
         try {
           // Songs with lyrics: show Whisper the stretch of lyrics it's most likely hearing next (where the alignment so far reached).
           const hint = { interview: 'A conversation between people.', lesson: 'A tutorial explaining a topic step by step.' }[kind()] || '';
-          const words = [hint, $('tr-words').value.trim()].filter(Boolean).join(' '), prev = lyricWords ? lyricWords.slice(Math.max(0, lyricPos(lyricWords, heard) - 3), lyricPos(lyricWords, heard) + 55).join(' ') : text.length ? text[text.length - 1].slice(-220) : '';
+          const words = [hint, $('tr-words').value.trim()].filter(Boolean).join(' '), prev = lyricWords ? joinToks(lyricWords.slice(Math.max(0, lyricPos(lyricWords, heard) - 3), lyricPos(lyricWords, heard) + 55)) : text.length ? text[text.length - 1].slice(-220) : '';
           const mixed = lsel === 'mixed', useLang = mixed ? '' : lsel || lang;
           const qs = new URLSearchParams({ mode: detected || kind(), ...(useLang ? { lang: useLang } : {}), ...($('tr-translate').checked ? { task: 'translate' } : {}), ...(words || prev ? { prompt: [words, prev].filter(Boolean).join('. ') } : {}) });
           const res = await fetch('/api/transcribe?' + qs, { method: 'POST', body: blob, headers: { 'content-type': 'audio/wav' } });
@@ -2473,6 +2475,30 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     finish(segs, text, [...langs].join(','), false);
   }
   // ---- lyrics sync: match the user's lyrics, word by word, to the words Whisper heard (with their times) ----
+  // ---- lyric lines → tokens. Languages written without spaces (Japanese, Chinese, Thai…) are split per character,
+  // so they can be matched and karaoke-timed character by character. Furigana: [漢字|かんじ] or 漢字《かんじ》.
+  const NOSPACE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+  let gidSeq = 0;
+  function parseLyricLine(raw) {
+    const segs = []; const re = /[\[［]([^\]］|｜\/]+)[|｜\/]([^\]］]+)[\]］]|[｜|]?(\p{Script=Han}+)《([^》]+)》/gu; let last = 0, m;
+    while ((m = re.exec(raw))) { if (m.index > last) segs.push({ text: raw.slice(last, m.index) }); segs.push({ text: m[1] || m[3], rd: (m[2] || m[4]).trim() }); last = re.lastIndex; }
+    if (last < raw.length) segs.push({ text: raw.slice(last) });
+    const toks = []; let gap = false;
+    segs.forEach((sg) => {
+      if (sg.rd) { const gid = ++gidSeq; [...sg.text].forEach((ch, k) => toks.push({ w: ch, sp: k === 0 && gap && toks.length > 0, gid, ...(k === 0 ? { rd: sg.rd, base: sg.text } : {}) })); gap = false; return; }
+      sg.text.split(/(\s+)/).forEach((part) => {
+        if (!part) return; if (/^\s+$/.test(part)) { gap = true; return; }
+        let first = true;
+        for (const chunk of part.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]|[^\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]+/gu) || []) { toks.push({ w: chunk, sp: first && gap && toks.length > 0 }); first = false; }
+        gap = false;
+      });
+    });
+    return { text: segs.map((x) => x.text).join('').replace(/\s+/g, ' ').trim(), toks };
+  }
+  // Join tokens back into text (spaces only where the lyrics had them). Furigana groups show their base once.
+  const joinToks = (toks, ruby) => toks.map((t, i) => (i && t.sp ? ' ' : '') + (t.gid && !t.rd ? '' : t.rd ? (ruby ? `${t.base}(${t.rd})` : t.base) : t.w)).join('');
+  // Whisper's words for those languages are split into characters too, sharing the word's time evenly.
+  const expandHeard = (heard) => heard.flatMap((h) => { if (!NOSPACE.test(h.w)) return [h]; const ch = [...h.w.replace(/\s+/g, '')], step = (h.e - h.s) / Math.max(1, ch.length); return ch.map((c, k) => ({ w: c, s: h.s + k * step, e: h.s + (k + 1) * step })); });
   const norm = (w) => fold(w).replace(/[^\p{L}\p{N}']+/gu, '').replace(/'/g, '');
   const lev = (a, b) => { if (Math.abs(a.length - b.length) > 2) return 9; const d = Array.from({ length: b.length + 1 }, (_, j) => j); for (let i = 1; i <= a.length; i++) { let p = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, p + (a[i - 1] === b[j - 1] ? 0 : 1)); p = t; } } return d[b.length]; };
   const sim = (a, b) => (!a || !b ? -1 : a === b ? 2 : (a.length > 3 && b.length > 3 && (a.startsWith(b) || b.startsWith(a) || lev(a, b) <= 1)) || (a.length > 5 && lev(a, b) <= 2) ? 1 : -1);
@@ -2491,11 +2517,12 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
   // How far into the lyrics the song has got so far (for the next piece's prompt).
   function lyricPos(lyricWords, heard) {
     if (!heard.length) return 0;
-    const m = align(lyricWords.map(norm), heard.map((x) => norm(x.w)));
+    const m = align(lyricWords.map((t) => norm(t.w)), expandHeard(heard).map((x) => norm(x.w)));
     let last = -1; m.forEach((j, i) => { if (j >= 0) last = i; }); return last + 1;
   }
   function finishLyrics(lyricLines, heard, lang, secs) {
-    const L = []; lyricLines.forEach((line, li) => line.split(/\s+/).filter(Boolean).forEach((w) => L.push({ w, li })));
+    const parsed = lyricLines.map(parseLyricLine), L = []; parsed.forEach((pl, li) => pl.toks.forEach((t) => L.push({ ...t, li })));
+    heard = expandHeard(heard);
     const match = align(L.map((x) => norm(x.w)), heard.map((x) => norm(x.w)));
     const anchors = []; match.forEach((j, i) => { if (j >= 0) anchors.push([i, heard[j].s]); });
     // keep anchors in time order (drop any that would make time run backwards)
@@ -2508,7 +2535,9 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
       if (hi) return Math.max(0, hi[1] - (hi[0] - i) * 0.4);
       return Math.min(secs, lo[1] + (i - lo[0]) * 0.4);
     };
-    const lines = lyricLines.map((text, li) => { const idx = L.map((x, i) => (x.li === li ? i : -1)).filter((i) => i >= 0); return { text, words: idx.map((i) => ({ w: L[i].w, t: timeOf(i) })), start: timeOf(idx[0]) }; });
+    const lines = parsed.map((pl, li) => { const idx = L.map((x, i) => (x.li === li ? i : -1)).filter((i) => i >= 0); const words = idx.map((i) => { const { li: _l, ...t } = L[i]; return { ...t, t: timeOf(i) }; }); return { text: pl.text, words, start: words[0].t }; });
+    // a furigana group keeps one time (its first character's) so it lights up as a whole
+    lines.forEach((l) => l.words.forEach((w, k) => { if (w.gid && !w.rd) w.t = l.words[k - 1].t; }));
     lines.forEach((l, i) => { const nx = lines[i + 1]; const lastW = l.words[l.words.length - 1].t; l.end = Math.max(l.start + 0.5, Math.min(nx ? nx.start - 0.05 : secs, lastW + 2)); });
     const matched = ok.length / Math.max(1, L.length);
     result = { segs: [], lang, ly: { lines, shift: 0, matched, style: lyPick } };
@@ -2522,40 +2551,62 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
       <ol class="ly-lines" id="ly-lines"></ol>
       <div class="tr-cols ly-copy"><div class="copyrow"><h3>Timed lyrics</h3><button type="button" class="copy" data-tr="copy-times">Copy</button></div><div class="copyrow"><h3>Plain lyrics</h3><button type="button" class="copy" data-tr="copy-plain">Copy</button></div></div>
       <div class="tr-dl"><label>Download as<select id="tr-fmt">${TR_FORMATS.map(([k, n]) => `<option value="${k}"${k === 'lrc' ? ' selected' : ''}>${n}</option>`).join('')}<option value="elrc">Lyrics with word timing, karaoke (.lrc)</option><option value="ytt">YouTube captions with colours (.ytt)</option><option value="srtc">Subtitles with colours (.srt)</option></select></label><button type="button" data-tr="dl">Download</button></div>
-      <div class="ly-colors"><span>Colours</span><label>Text <select id="ly-c-kind"><option value="solid">One colour</option><option value="grad">Gradient</option></select><input type="color" id="ly-c-text" value="#ffffff"><input type="color" id="ly-c-text2" value="#7cc7ff" hidden aria-label="Gradient end colour"></label><label>Sung word <input type="color" id="ly-c-hi" value="#ffd400"></label><label>Edge <select id="ly-c-et"><option value="3">Outline</option><option value="1">Hard shadow</option><option value="4">Soft shadow</option><option value="0">None</option></select><input type="color" id="ly-c-edge" value="#000000" aria-label="Edge colour"></label><span class="ly-cprev" id="ly-cprev"></span></div>
+      <div class="ly-colors"><span>Colours</span><label>Text <select id="ly-c-kind"><option value="solid">One colour</option><option value="grad">Gradient</option></select><input type="color" id="ly-c-text" value="#ffffff"><input type="color" id="ly-c-text2" value="#7cc7ff" hidden aria-label="Gradient end colour"></label><label>Sung word <input type="color" id="ly-c-hi" value="#ffd400"></label><label>Edge <select id="ly-c-et"><option value="3">Outline</option><option value="1">Hard shadow</option><option value="4">Soft shadow</option><option value="2">Raised (bevel)</option><option value="0">None</option></select><input type="color" id="ly-c-edge" value="#000000" aria-label="Edge colour"></label><span class="ly-cprev" id="ly-cprev"></span></div>
       <details class="ly-more"><summary>More caption styles</summary><div class="ly-colors">
         <label>Font <select id="ly-c-fs"><option value="4">Clean (default)</option><option value="2">Serif</option><option value="1">Typewriter</option><option value="3">Mono</option><option value="5">Casual</option><option value="6">Handwritten</option><option value="7">Small caps</option></select></label>
         <label>Size <select id="ly-c-sz"><option value="75">Small</option><option value="100" selected>Normal</option><option value="125">Big</option><option value="150">Bigger</option><option value="200">Huge</option></select></label>
         <label><input type="checkbox" id="ly-c-b"> Bold</label><label><input type="checkbox" id="ly-c-i"> Italic</label><label><input type="checkbox" id="ly-c-u"> Underline</label>
         <label>Background <select id="ly-c-bo"><option value="0">None</option><option value="96">Light</option><option value="160">Medium</option><option value="254">Solid</option></select><input type="color" id="ly-c-bg" value="#000000" aria-label="Background colour"></label>
         <label>Text see-through <select id="ly-c-fo"><option value="254">No</option><option value="190">A little</option><option value="128">Half</option></select></label>
-        <label>Position <select id="ly-c-pos"><option value="bottom">Bottom</option><option value="middle">Middle</option><option value="top">Top</option></select></label>
+        <label>Position <select id="ly-c-pos"><option value="bottom">Bottom</option><option value="middle">Middle</option><option value="top">Top</option><option value="custom">Anywhere…</option></select></label><span class="ly-xy" id="ly-xy" hidden><label>Across <input type="range" id="ly-c-px" min="0" max="100" value="50"></label><label>Up–down <input type="range" id="ly-c-py" min="0" max="100" value="85"></label></span>
         <label>Align <select id="ly-c-al"><option value="center">Centre</option><option value="left">Left</option><option value="right">Right</option></select></label>
         <label><input type="checkbox" id="ly-c-next"> Show the next line, faded</label>
+        <label>Word by word style <select id="ly-c-kara"><option value="colour">Words change colour</option><option value="appear">Words appear one by one</option></select></label>
+        <label><input type="checkbox" id="ly-c-perline"> A colour for each line (duets, choruses)</label>
+        <label><input type="checkbox" id="ly-c-fade"> Fade lines in and out</label>
+        <label>Furigana <select id="ly-c-ruby"><option value="above">Above</option><option value="below">Below</option></select></label>
       </div></details>
-      <p class="muted ly-help" id="ly-c-help">For colours and the edge on YouTube, download “YouTube captions with colours”, then in YouTube Studio go to Subtitles → Add → Upload file → With timing. The coloured .srt keeps the colours but not the edge.</p>`;
-    drawLyLines(); setLyStyle(lyPick);
+      <p class="muted ly-help ly-warn" id="ly-c-warn" hidden></p><p class="muted ly-help" id="ly-c-help">For colours and the edge on YouTube, download “YouTube captions with colours”, then in YouTube Studio go to Subtitles → Add → Upload file → With timing. The coloured .srt keeps the colours but not the edge.</p>`;
+    drawLyLines(); setLyStyle(lyPick); lyWarn();
   }
   // ---- colour-coded captions (YouTube .ytt and coloured .srt) ----
   const lyCol = () => ({ text: $('ly-c-text')?.value || '#ffffff', text2: $('ly-c-kind')?.value === 'grad' ? $('ly-c-text2').value : null, hi: $('ly-c-hi')?.value || '#ffd400', edge: $('ly-c-edge')?.value || '#000000', et: $('ly-c-et')?.value ?? '3',
     fs: $('ly-c-fs')?.value || '4', sz: $('ly-c-sz')?.value || '100', b: !!$('ly-c-b')?.checked, i: !!$('ly-c-i')?.checked, u: !!$('ly-c-u')?.checked,
-    bo: $('ly-c-bo')?.value || '0', bg: $('ly-c-bg')?.value || '#000000', fo: $('ly-c-fo')?.value || '254', pos: $('ly-c-pos')?.value || 'bottom', al: $('ly-c-al')?.value || 'center', next: !!$('ly-c-next')?.checked });
+    bo: $('ly-c-bo')?.value || '0', bg: $('ly-c-bg')?.value || '#000000', fo: $('ly-c-fo')?.value || '254', pos: $('ly-c-pos')?.value || 'bottom', al: $('ly-c-al')?.value || 'center', next: !!$('ly-c-next')?.checked,
+    px: Number($('ly-c-px')?.value ?? 50), py: Number($('ly-c-py')?.value ?? 85), kara: $('ly-c-kara')?.value || 'colour', fade: !!$('ly-c-fade')?.checked, perLine: !!$('ly-c-perline')?.checked, ruby: $('ly-c-ruby')?.value || 'above' });
   // colour of word i of n: the text colour, or a step along the gradient across the line
   const mix = (a, b, f) => '#' + [1, 3, 5].map((k) => Math.round(parseInt(a.slice(k, k + 2), 16) * (1 - f) + parseInt(b.slice(k, k + 2), 16) * f).toString(16).padStart(2, '0')).join('');
   const wordCol = (c, i, n) => (c.text2 && n > 1 ? mix(c.text, c.text2, i / (n - 1)) : c.text);
   // join neighbouring words of the same colour into one piece
-  const pieces = (cols, words) => { const o = []; words.forEach((w, i) => { const l = o[o.length - 1]; if (l && l[1] === cols[i]) l[0] += ' ' + w; else o.push([w, cols[i]]); }); return o; };
+  // Turn a line's tokens (with a colour each, and a time offset when words appear one by one) into caption pieces:
+  // neighbours of the same colour join up; a furigana group becomes one piece carrying its reading.
+  function pieces(toks, cols, offs) {
+    const o = [];
+    toks.forEach((t, i) => {
+      if (t.gid && !t.rd) return; // the rest of a furigana group is in its first piece
+      const text = (i && t.sp ? ' ' : '') + (t.rd ? t.base : t.w), last = o[o.length - 1];
+      if (last && !t.rd && !last.rd && last.col === cols[i] && (offs ? last.off === offs[i] : true)) last.text += text;
+      else o.push({ text, col: cols[i], ...(t.rd ? { rd: t.rd } : {}), ...(offs ? { off: offs[i] } : {}) });
+    });
+    return o;
+  }
   // Cues for coloured captions. Word by word: the line stays on screen and each word turns the sung colour as it's sung
   // (one cue per word, the same line with more of it coloured). Line by line: one cue per line in the text colour.
   function colourCues() {
     const ly = result.ly, sh = (t) => Math.max(0, t + ly.shift), c = lyCol(), out = [];
     ly.lines.forEach((l, li) => {
-      const nextText = ly.lines[li + 1]?.text || '';
-      const ws = l.words.map((x) => x.w), base = ws.map((_, i) => wordCol(c, i, ws.length));
-      if (ly.style !== 'word') { out.push({ s: sh(l.start), e: sh(l.end), parts: pieces(base, ws), next: nextText }); return; }
-      l.words.forEach((w, k) => {
-        const e = k + 1 < l.words.length ? l.words[k + 1].t : l.end;
-        out.push({ s: sh(w.t), e: sh(Math.max(e, w.t + 0.05)), parts: pieces(base.map((col, i) => (i <= k ? c.hi : col)), ws), next: nextText });
+      const nextText = ly.lines[li + 1]?.text || '', toks = l.words, n = toks.length;
+      const lineCol = c.perLine && l.col ? l.col : null;
+      const base = toks.map((_, i) => lineCol || wordCol(c, i, n));
+      const cue = (s0, e0, parts, extra) => out.push({ s: sh(s0), e: sh(e0), parts, next: nextText, li, ...extra });
+      if (ly.style !== 'word') return cue(l.start, l.end, pieces(toks, base));
+      if (c.kara === 'appear') { // one caption per line; each word shows up at its own time (YouTube's built-in karaoke)
+        return cue(l.start, l.end, pieces(toks, base, toks.map((w) => Math.max(0, w.t - l.start))));
+      }
+      const starts = toks.map((w, k) => k).filter((k) => !(toks[k].gid && !toks[k].rd));
+      starts.forEach((k, si) => {
+        const e = si + 1 < starts.length ? toks[starts[si + 1]].t : l.end;
+        cue(toks[k].t, Math.max(e, toks[k].t + 0.05), pieces(toks, base.map((col, i) => (i < (starts[si + 1] ?? n) ? c.hi : col))), { first: si === 0, last: si === starts.length - 1 });
       });
     });
     out.forEach((q, i) => { const nx = out[i + 1]; if (nx && q.e > nx.s) q.e = Math.max(q.s + 0.04, nx.s); }); // never overlapping
@@ -2563,52 +2614,96 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
   }
   const xml = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   // YouTube's own timed-text format (SRV3): pens carry the colours and a dark outline so lyrics read on any video.
+  // YouTube nudges every position toward the centre (x → 2% + 0.96x); undo that so lines land where they were placed.
+  const ytPos = (pct) => Math.max(0, Math.min(100, Math.round((pct - 2) / 0.96)));
   function ytt() {
     const c = lyCol(), ms = (t) => Math.round(t * 1000), cues = colourCues(), pens = new Map();
     const style = `${c.b ? ' b="1"' : ''}${c.i ? ' i="1"' : ''}${c.u ? ' u="1"' : ''} fs="${c.fs}" sz="${c.sz}"`;
+    // a pen per look: colour, see-through level, furigana part (1 base, 2 bracket, 4 reading above, 5 below), and whether the edge is drawn
+    const penOf = (col, fo = c.fo, rb = 0, edge = true) => { const key = [col.toUpperCase(), fo, rb, edge ? 1 : 0].join('/'); if (!pens.has(key)) pens.set(key, pens.size + 1); return pens.get(key); };
+    const col = { left: 0, center: 1, right: 2 }[c.al], ju = { left: 0, center: 2, right: 1 }[c.al];
+    let ah, av, row;
+    if (c.pos === 'custom') { ah = c.px; av = c.py; row = av < 34 ? 0 : av < 67 ? 1 : 2; }
+    else { ah = { left: 6, center: 50, right: 94 }[c.al]; row = { top: 0, middle: 1, bottom: 2 }[c.pos]; av = { top: 6, middle: 50, bottom: 92 }[c.pos]; }
+    const gap = Math.round(7 * (Number(c.sz) / 100)) + (cues.some((q) => q.parts.some((x) => x.rd)) && c.ruby === 'above' ? 3 : 0);
+    const avMain = c.next && row === 2 ? av - gap : av, avNext = c.next && row === 2 ? av : av + gap;
+    const rbText = c.ruby === 'below' ? 5 : 4;
+    // a caption's pieces as <s> elements; level scales the see-through for fades
+    const sp = (parts, level = 1) => {
+      const fo = String(Math.round(Number(c.fo) * level)), edge = level >= 1 || c.edge.toUpperCase() === '#222222';
+      const out = [];
+      parts.forEach((x) => {
+        const t = x.off ? ` t="${ms(x.off)}"` : '';
+        if (x.rd) { // furigana: base, "(", reading, ")" — phones without furigana show it as 漢字(かんじ)
+          out.push(`<s p="${penOf(x.col, fo, 1, edge)}"${t}>${xml(x.text)}</s>`, `<s p="${penOf(x.col, fo, 2, edge)}">(</s>`, `<s p="${penOf(x.col, fo, rbText, edge)}">${xml(x.rd)}</s>`, `<s p="${penOf(x.col, fo, 2, edge)}">)</s>`);
+        } else out.push(`<s p="${penOf(x.col, fo, 0, edge)}"${t}>${xml(x.text)}</s>`);
+      });
+      // YouTube drops the first piece's pen unless some text sits outside the pieces: an invisible zero-width space after it.
+      // A caption that is a single piece carries its pen on the caption itself instead.
+      if (out.length === 1) return { single: penOf(parts[0].col, fo, 0, edge), text: xml(parts[0].text) };
+      out[parts[0]?.rd ? 3 : 0] += '\u200B';
+      return out.join('');
+    };
+    const para = (s0, e0, wp, inner) => { const t = Math.max(1, ms(s0)), d = ms(e0) - t; if (d <= 0) return ''; return inner.single ? `<p t="${t}" d="${d}" p="${inner.single}" wp="${wp}" ws="1">${inner.text}</p>` : `<p t="${t}" d="${d}" wp="${wp}" ws="1">${inner}</p>`; };
+    const lines = [];
+    const F = 0.24, STEPS = [0.25, 0.5, 0.75]; // fades: three quick steps over a quarter second
+    cues.forEach((q) => {
+      const nextP = (s0, e0, level = 1) => (c.next && q.next ? para(s0, e0, 2, { single: penOf(c.text, String(Math.round(110 * level)), 0, level >= 1), text: xml(q.next) }) : '');
+      const fadeIn = c.fade && (q.first ?? true) && q.e - q.s > 2 * F, fadeOut = c.fade && (q.last ?? true) && q.e - q.s > 2 * F;
+      let s0 = q.s, e0 = q.e;
+      if (fadeIn) { STEPS.forEach((lv, k) => { const a = q.s + (k * F) / 3, b = q.s + ((k + 1) * F) / 3; lines.push(para(a, b, 1, sp(q.parts, lv)), nextP(a, b, lv)); }); s0 = q.s + F; }
+      if (fadeOut) e0 = q.e - F;
+      lines.push(para(s0, e0, 1, sp(q.parts)), nextP(s0, e0));
+      if (fadeOut) [...STEPS].reverse().forEach((lv, k) => { const a = e0 + (k * F) / 3, b = e0 + ((k + 1) * F) / 3; lines.push(para(a, b, 1, sp(q.parts, lv)), nextP(a, b, lv)); });
+    });
     const back = c.bo !== '0' ? ` bc="${c.bg.toUpperCase()}" bo="${c.bo}"` : ' bo="0"';
-    const edge = c.et !== '0' ? ` et="${c.et}" ec="${c.edge.toUpperCase()}"` : '';
-    const penOf = (col, fo = c.fo) => { const key = col.toUpperCase() + '/' + fo; if (!pens.has(key)) pens.set(key, pens.size + 1); return pens.get(key); };
-    // where the lines sit: YouTube anchor points 0-8 (rows top/middle/bottom x columns left/centre/right)
-    const col = { left: 0, center: 1, right: 2 }[c.al], ah = { left: 6, center: 50, right: 94 }[c.al], ju = { left: 0, center: 2, right: 1 }[c.al];
-    const row = { top: 0, middle: 1, bottom: 2 }[c.pos], av = { top: 6, middle: 50, bottom: 92 }[c.pos];
-    const gap = Math.round(7 * (Number(c.sz) / 100));
-    // with the next line shown: the sung line above, the next line under it (at the bottom, both move up together)
-    const avMain = c.next && c.pos === 'bottom' ? av - gap : av, avNext = c.next && c.pos === 'bottom' ? av : av + gap;
-    const sp = (parts) => parts.map(([t, cl], i) => `<s p="${penOf(cl)}">${xml(t + (i < parts.length - 1 ? ' ' : ''))}</s>`).join('');
-    const body = cues.map((q) => {
-      const t = ms(q.s), d = Math.max(1, ms(q.e) - t);
-      return `<p t="${t}" d="${d}" wp="1" ws="1">${sp(q.parts)}</p>` + (c.next && q.next ? `\n<p t="${t}" d="${d}" wp="2" ws="1"><s p="${penOf(c.text, '110')}">${xml(q.next)}</s></p>` : '');
-    }).join('\n');
-    const head = [...pens].map(([key, id]) => { const [cl, fo] = key.split('/'); return `<pen id="${id}" fc="${cl}" fo="${fo}"${back}${edge}${style}/>`; }).join('\n');
-    return `<?xml version="1.0" encoding="utf-8"?>\n<timedtext format="3">\n<head>\n${head}\n<ws id="1" ju="${ju}"/>\n<wp id="1" ap="${row * 3 + col}" ah="${ah}" av="${avMain}"/>\n<wp id="2" ap="${row * 3 + col}" ah="${ah}" av="${avNext}"/>\n</head>\n<body>\n${body}\n</body>\n</timedtext>\n`;
+    const head = [...pens].map(([key, id]) => { const [cl, fo, rb, edge] = key.split('/'); const e = edge === '1' && c.et !== '0' ? ` et="${c.et}" ec="${c.edge.toUpperCase()}"` : ''; return `<pen id="${id}" fc="${cl}" fo="${fo}"${back}${e}${style}${rb !== '0' ? ` rb="${rb}"` : ''}/>`; }).join('\n');
+    const wp = (id, v) => `<wp id="${id}" ap="${row * 3 + col}" ah="${ytPos(ah)}" av="${ytPos(v)}"/>`;
+    return `<?xml version="1.0" encoding="utf-8"?>\n<timedtext format="3">\n<head>\n${head}\n<ws id="1" ju="${ju}"/>\n${wp(1, avMain)}\n${wp(2, avNext)}\n</head>\n<body>\n${lines.filter(Boolean).join('\n')}\n</body>\n</timedtext>\n`;
   }
   function srtColour() {
-    const c = lyCol(), wrap = (t) => (c.b ? `<b>${t}</b>` : t), wr = (t) => (c.u ? `<u>${t}</u>` : t), wi = (t) => (c.i ? `<i>${t}</i>` : t);
-    return colourCues().map((q, i) => `${i + 1}\n${stamp(q.s, true)} --> ${stamp(q.e, true)}\n${wrap(wi(wr(q.parts.map(([t, col]) => `<font color="${col}">${t}</font>`).join(' '))))}\n`).join('\n');
+    const c = lyCol(), wb = (t) => (c.b ? `<b>${t}</b>` : t), wu = (t) => (c.u ? `<u>${t}</u>` : t), wi = (t) => (c.i ? `<i>${t}</i>` : t);
+    // .srt can't make words appear one by one: those lines are shown whole
+    return colourCues().map((q, i) => `${i + 1}\n${stamp(q.s, true)} --> ${stamp(q.e, true)}\n${wb(wi(wu(q.parts.map((x) => `<font color="${x.col}">${x.text}${x.rd ? `(${x.rd})` : ''}</font>`).join(''))))}\n`).join('\n');
   }
   const PREV_FONTS = { 1: '\'Courier New\',monospace', 2: '\'Times New Roman\',serif', 3: '\'Lucida Console\',monospace', 4: 'Roboto,Arial,sans-serif', 5: '\'Comic Sans MS\',cursive', 6: '\'Monotype Corsiva\',\'Apple Chancery\',cursive', 7: 'Arial,sans-serif' };
   function paintColPrev() {
     const el = $('ly-cprev'); if (!el) return; const c = lyCol(), ws = ['I', 'walked', 'along', 'the', 'river'], sung = result?.ly?.style === 'word' ? 2 : 0;
-    const e = c.edge, shadow = { 3: `-1px -1px 0 ${e},1px -1px 0 ${e},-1px 1px 0 ${e},1px 1px 0 ${e}`, 1: `2px 2px 0 ${e}`, 4: `1px 2px 4px ${e}`, 0: 'none' }[c.et];
+    const e = c.edge, shadow = { 3: `-1px -1px 0 ${e},1px -1px 0 ${e},-1px 1px 0 ${e},1px 1px 0 ${e}`, 1: `2px 2px 0 ${e}`, 4: `1px 2px 4px ${e}`, 2: `-1px -1px 0 rgba(255,255,255,.6),1px 1px 0 ${e}`, 0: 'none' }[c.et];
     const box = (inner, op) => `<span style="font-family:${PREV_FONTS[c.fs]};font-size:${(15 * c.sz) / 100}px;${c.fs === '7' ? 'font-variant:small-caps;' : ''}font-weight:${c.b ? 800 : 500};font-style:${c.i ? 'italic' : 'normal'};text-decoration:${c.u ? 'underline' : 'none'};opacity:${op};${c.bo !== '0' ? `background:${c.bg}${Math.round(+c.bo).toString(16).padStart(2, '0')};padding:0 4px;` : ''}text-shadow:${shadow}">${inner}</span>`;
-    el.innerHTML = box(ws.map((w, i) => `<b style="color:${i < sung ? c.hi : wordCol(c, i, ws.length)};font-weight:inherit">${w}</b>`).join(' '), +c.fo / 254) + (c.next ? `<br>${box(`<b style="color:${c.text};font-weight:inherit">under silver skies</b>`, 0.45)}` : '');
+    el.innerHTML = box(ws.map((w, i) => `<b style="color:${i < sung || (sung && c.kara === 'appear') ? (c.kara === 'appear' ? wordCol(c, i, ws.length) : c.hi) : wordCol(c, i, ws.length)};font-weight:inherit;${sung && c.kara === 'appear' && i >= sung ? 'visibility:hidden' : ''}">${w}</b>`).join(' '), +c.fo / 254) + (c.next ? `<br>${box(`<b style="color:${c.text};font-weight:inherit">under silver skies</b>`, 0.45)}` : '');
     el.style.textAlign = c.al;
   }
   out.addEventListener('input', (e) => { if (/^ly-c-/.test(e.target.id)) { if (e.target.id === 'ly-c-kind') $('ly-c-text2').hidden = e.target.value !== 'grad'; paintColPrev(); } });
-  out.addEventListener('change', (e) => { if (e.target.id === 'ly-c-kind') $('ly-c-text2').hidden = e.target.value !== 'grad'; if (/^ly-c-/.test(e.target.id)) paintColPrev(); });
+  out.addEventListener('change', (e) => {
+    const id = e.target.id;
+    if (id === 'ly-c-kind') $('ly-c-text2').hidden = e.target.value !== 'grad';
+    if (id === 'ly-c-pos') $('ly-xy').hidden = e.target.value !== 'custom';
+    if (id === 'ly-c-perline') drawLyLines();
+    if (/^ly-c-/.test(id)) { paintColPrev(); lyWarn(); }
+  });
+  out.addEventListener('input', (e) => { const i = e.target.dataset?.lyCol; if (i != null && result?.ly) result.ly.lines[+i].col = e.target.value; });
+  // honest notes about where a style shows on YouTube
+  function lyWarn() {
+    const c = lyCol(), notes = [];
+    if (c.fade) notes.push('Fades show on computers; YouTube’s phone apps may not offer captions that use them.');
+    if (c.bo !== '0') notes.push('Phone apps always show a black box behind captions, whatever background you pick.');
+    if (c.pos === 'custom' && (c.px < 25 || c.px > 75)) notes.push('Lines far from the centre can slide toward the edge in YouTube’s theater mode.');
+    if (result?.ly?.lines.some((l) => l.words.some((w) => w.rd))) notes.push('Furigana shows on computers; phone apps show it as 漢字(かんじ).');
+    const el = $('ly-c-warn'); if (el) { el.hidden = !notes.length; el.textContent = notes.join(' '); }
+  }
   // Apply the global shift and copy lyric lines into result.segs (what every export reads).
   function syncSegs() {
     const ly = result.ly, sh = (t) => Math.max(0, t + ly.shift);
     result.segs = ly.style === 'word'
-      ? ly.lines.flatMap((l) => l.words.map((w, i) => ({ start: sh(w.t), end: sh(i + 1 < l.words.length ? l.words[i + 1].t : l.end), text: w.w })))
+      ? ly.lines.flatMap((l) => { const ws = l.words.filter((w) => !(w.gid && !w.rd)); return ws.map((w, i) => ({ start: sh(w.t), end: sh(i + 1 < ws.length ? ws[i + 1].t : l.end), text: w.rd ? w.base : w.w })); })
       : ly.lines.map((l) => ({ start: sh(l.start), end: sh(l.end), text: l.text }));
   }
   function drawLyLines() {
     const box = $('ly-lines'); if (!box) return;
     box.innerHTML = result.ly.lines.map((l, i) => `<li data-ly="${i}"><button type="button" class="ly-t" data-ly-set="${i}" title="Set to the song’s current time">${lrcStamp(l.start + result.ly.shift).slice(1, -1)}</button>
       <button type="button" class="ly-n" data-ly-nudge="${i}" data-by="-0.1" aria-label="Earlier">−</button><button type="button" class="ly-n" data-ly-nudge="${i}" data-by="0.1" aria-label="Later">+</button>
-      <span class="ly-txt" data-ly-seek="${i}">${result.ly.style === 'word' ? l.words.map((w, k) => `<span class="ly-w" data-w="${k}">${esc(w.w)}</span>`).join(' ') : esc(l.text)}</span></li>`).join('');
+      ${$('ly-c-perline')?.checked ? `<input type="color" class="ly-lc" data-ly-col="${i}" value="${l.col || lyCol().text}" aria-label="Colour for this line">` : ''}<span class="ly-txt" data-ly-seek="${i}">${result.ly.style === 'word' ? l.words.map((w, k) => `${k && w.sp ? ' ' : ''}<span class="ly-w" data-w="${k}">${esc(w.rd ? w.w : w.w)}</span>`).join('') : esc(l.text)}${l.words.some((w) => w.rd) ? `<span class="ly-ruby muted">${esc(joinToks(l.words, true))}</span>` : ''}</span></li>`).join('');
   }
   // keep each line's end just before the next line starts after an edit
   function fixEnds() { const ls = result.ly.lines; ls.forEach((l, i) => { const nx = ls[i + 1]; if (nx && l.end > nx.start - 0.05) l.end = Math.max(l.start + 0.3, nx.start - 0.05); if (l.end < l.start + 0.3) l.end = l.start + 0.3; }); }
@@ -2671,7 +2766,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     ytt: () => ['ytt', ytt()],
     srtc: () => ['srt', srtColour()],
     // Enhanced LRC: each line, then each word with its own time, for karaoke-style lyric videos.
-    elrc: () => ['lrc', [`[ti:${fileBase.replace(/[-_]+/g, ' ')}]`, '[by:YT Tools lyrics sync]', ...(result.ly ? result.ly.lines.map((l) => lrcStamp(l.start + result.ly.shift) + l.words.map((w) => `<${lrcStamp(w.t + result.ly.shift).slice(1, -1)}>${w.w}`).join(' ')) : result.segs.map((x) => lrcStamp(x.start) + x.text))].join('\n') + '\n'],
+    elrc: () => ['lrc', [`[ti:${fileBase.replace(/[-_]+/g, ' ')}]`, '[by:YT Tools lyrics sync]', ...(result.ly ? result.ly.lines.map((l) => lrcStamp(l.start + result.ly.shift) + l.words.filter((w) => !(w.gid && !w.rd)).map((w, k) => `${k && w.sp ? ' ' : ''}<${lrcStamp(w.t + result.ly.shift).slice(1, -1)}>${w.rd ? w.base : w.w}`).join('')) : result.segs.map((x) => lrcStamp(x.start) + x.text))].join('\n') + '\n'],
     csv: () => ['csv', '\ufeff' + ['start_seconds,end_seconds,start,text', ...result.segs.map((x) => [x.start.toFixed(2), x.end.toFixed(2), stamp(x.start), csvCell(x.text)].join(','))].join('\n') + '\n'],
     json: () => ['json', JSON.stringify({ language: result.lang, segments: result.segs.map((x) => ({ start: +x.start.toFixed(2), end: +x.end.toFixed(2), text: x.text })), text: plain(false) }, null, 2)],
   };
