@@ -140,7 +140,7 @@ async function transcribe(request, env) {
   try {
     const r = await env.AI.run(WHISPER, song
       // Songs: don't skip sung parts as "not speech", and tell Whisper it is lyrics; speech: skip silence and noise.
-      ? { audio: btoa(bin), vad_filter: false, no_speech_threshold: 0.85, condition_on_previous_text: false, beam_size: 5, initial_prompt: ('Song lyrics. ' + prompt).trim(), ...(/^[a-z]{2,3}$/.test(lang) ? { language: lang } : {}), ...(task === 'translate' ? { task } : {}) }
+      ? { audio: btoa(bin), vad_filter: false, no_speech_threshold: 0.85, condition_on_previous_text: false, beam_size: 5, ...(prompt ? { initial_prompt: prompt } : {}) /* the lyrics themselves, in the song’s own language: an English lead-in pulled other languages toward English */, ...(/^[a-z]{2,3}$/.test(lang) ? { language: lang } : {}), ...(task === 'translate' ? { task } : {}) }
       // quiet voices and whispers: don't let the silence filter drop soft speech
       : { audio: btoa(bin), vad_filter: mode !== 'quiet', ...(mode === 'quiet' ? { no_speech_threshold: 0.8 } : {}), condition_on_previous_text: false, beam_size: 5, ...(prompt ? { initial_prompt: prompt } : {}), ...(/^[a-z]{2,3}$/.test(lang) ? { language: lang } : {}), ...(task === 'translate' ? { task } : {}) });
     return json({ ok: true, language: r.transcription_info?.language || null, text: r.text || '', segments: (r.segments || []).map((x) => ({ start: x.start, end: x.end, text: x.text, ...(x.words?.length ? { words: x.words.map((w) => [w.word, w.start, w.end]) } : {}) })) });

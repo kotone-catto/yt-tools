@@ -2428,6 +2428,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     const lyricLines = lyricsTask() ? $('tr-lyrics').value.split('\n').map((l) => l.trim()).filter(Boolean) : null;
     if (lyricLines && !lyricLines.length) { out.innerHTML = '<p class="err">Paste the song’s lyrics first, one lyric line per line.</p>'; $('tr-lyrics').focus(); return; }
     if (fileUrl) URL.revokeObjectURL(fileUrl); fileUrl = URL.createObjectURL(file);
+    const lyricLang = lyricLines ? langFromText(lyricLines.join(' ')) : null;
     const lyricWords = lyricLines ? lyricLines.flatMap((l, i) => parseLyricLine(l).toks.map((t, k) => (k === 0 && i ? { ...t, sp: true } : t))) : null, heard = [];
     let detected = null; const me = ++run; result = null; fileBase = file.name.replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').slice(0, 60) || 'transcript';
     const status = (html) => { if (me === run) out.innerHTML = html; };
@@ -2455,7 +2456,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
           // Songs with lyrics: show Whisper the stretch of lyrics it's most likely hearing next (where the alignment so far reached).
           const hint = { interview: 'A conversation between people.', lesson: 'A tutorial explaining a topic step by step.' }[kind()] || '';
           const words = [hint, $('tr-words').value.trim()].filter(Boolean).join(' '), prev = lyricWords ? joinToks(lyricWords.slice(Math.max(0, lyricPos(lyricWords, heard) - 3), lyricPos(lyricWords, heard) + 55)) : text.length ? text[text.length - 1].slice(-220) : '';
-          const mixed = lsel === 'mixed', useLang = mixed ? '' : lsel || lang;
+          const mixed = lsel === 'mixed', useLang = mixed ? '' : lsel || lyricLang || lang;
           const qs = new URLSearchParams({ mode: detected || kind(), ...(useLang ? { lang: useLang } : {}), ...($('tr-translate').checked ? { task: 'translate' } : {}), ...(words || prev ? { prompt: [words, prev].filter(Boolean).join('. ') } : {}) });
           const res = await fetch('/api/transcribe?' + qs, { method: 'POST', body: blob, headers: { 'content-type': 'audio/wav' } });
           const j = await res.json().catch(() => ({}));
@@ -2499,6 +2500,14 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
   const joinToks = (toks, ruby) => toks.map((t, i) => (i && t.sp ? ' ' : '') + (t.gid && !t.rd ? '' : t.rd ? (ruby ? `${t.base}(${t.rd})` : t.base) : t.w)).join('');
   // Whisper's words for those languages are split into characters too, sharing the word's time evenly.
   const expandHeard = (heard) => heard.flatMap((h) => { if (!NOSPACE.test(h.w)) return [h]; const ch = [...h.w.replace(/\s+/g, '')], step = (h.e - h.s) / Math.max(1, ch.length); return ch.map((c, k) => ({ w: c, s: h.s + k * step, e: h.s + (k + 1) * step })); });
+  // The song's language from its lyrics' writing system, for scripts that point to one language.
+  function langFromText(t) {
+    const n = (re) => (t.match(re) || []).length, total = n(/\p{L}/gu) || 1;
+    if (n(/[\p{Script=Hiragana}\p{Script=Katakana}]/gu) / total > 0.05) return 'ja';
+    const share = [['ko', /\p{Script=Hangul}/gu], ['zh', /\p{Script=Han}/gu], ['th', /\p{Script=Thai}/gu], ['lo', /\p{Script=Lao}/gu], ['km', /\p{Script=Khmer}/gu], ['my', /\p{Script=Myanmar}/gu], ['ka', /\p{Script=Georgian}/gu], ['hy', /\p{Script=Armenian}/gu], ['el', /\p{Script=Greek}/gu], ['he', /\p{Script=Hebrew}/gu], ['am', /\p{Script=Ethiopic}/gu], ['bn', /\p{Script=Bengali}/gu], ['ta', /\p{Script=Tamil}/gu], ['te', /\p{Script=Telugu}/gu], ['kn', /\p{Script=Kannada}/gu], ['ml', /\p{Script=Malayalam}/gu], ['gu', /\p{Script=Gujarati}/gu], ['pa', /\p{Script=Gurmukhi}/gu], ['si', /\p{Script=Sinhala}/gu], ['bo', /\p{Script=Tibetan}/gu]];
+    for (const [code, re] of share) if (n(re) / total > 0.5) return code;
+    return null; // Latin, Cyrillic, Arabic, Devanagari… are shared by several languages: let the transcriber tell
+  }
   const norm = (w) => fold(w).replace(/[^\p{L}\p{N}']+/gu, '').replace(/'/g, '');
   const lev = (a, b) => { if (Math.abs(a.length - b.length) > 2) return 9; const d = Array.from({ length: b.length + 1 }, (_, j) => j); for (let i = 1; i <= a.length; i++) { let p = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, p + (a[i - 1] === b[j - 1] ? 0 : 1)); p = t; } } return d[b.length]; };
   const sim = (a, b) => (!a || !b ? -1 : a === b ? 2 : (a.length > 3 && b.length > 3 && (a.startsWith(b) || b.startsWith(a) || lev(a, b) <= 1)) || (a.length > 5 && lev(a, b) <= 2) ? 1 : -1);

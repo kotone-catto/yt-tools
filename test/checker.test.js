@@ -447,7 +447,7 @@ test('transcribe: sends audio, language and hint words to Whisper; friendly erro
   assert.equal(typeof got.input.audio, 'string'); assert.equal(atob(got.input.audio).length, 5000);
   assert.equal((await handle(new Request('https://x/api/transcribe'), env)).status, 405);
   await handle(new Request('https://x/api/transcribe?mode=song', { method: 'POST', body }), env);
-  assert.equal(got.input.vad_filter, false); assert.match(got.input.initial_prompt, /^Song lyrics/);
+  assert.equal(got.input.vad_filter, false); assert.ok(!/Song lyrics/.test(got.input.initial_prompt || ''));
   await handle(new Request('https://x/api/transcribe?mode=quiet', { method: 'POST', body }), env);
   assert.equal(got.input.vad_filter, false); assert.equal(got.input.no_speech_threshold, 0.8);
   await handle(new Request('https://x/api/transcribe?mode=noisy', { method: 'POST', body }), env);
