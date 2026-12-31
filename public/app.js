@@ -2522,12 +2522,12 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
       <ol class="ly-lines" id="ly-lines"></ol>
       <div class="tr-cols ly-copy"><div class="copyrow"><h3>Timed lyrics</h3><button type="button" class="copy" data-tr="copy-times">Copy</button></div><div class="copyrow"><h3>Plain lyrics</h3><button type="button" class="copy" data-tr="copy-plain">Copy</button></div></div>
       <div class="tr-dl"><label>Download as<select id="tr-fmt">${TR_FORMATS.map(([k, n]) => `<option value="${k}"${k === 'lrc' ? ' selected' : ''}>${n}</option>`).join('')}<option value="elrc">Lyrics with word timing, karaoke (.lrc)</option><option value="ytt">YouTube captions with colours (.ytt)</option><option value="srtc">Subtitles with colours (.srt)</option></select></label><button type="button" data-tr="dl">Download</button></div>
-      <div class="ly-colors"><span>Colours</span><label>Text <select id="ly-c-kind"><option value="solid">One colour</option><option value="grad">Gradient</option></select><input type="color" id="ly-c-text" value="#ffffff"><input type="color" id="ly-c-text2" value="#7cc7ff" hidden aria-label="Gradient end colour"></label><label>Sung word <input type="color" id="ly-c-hi" value="#ffd400"></label><label>Outline <input type="color" id="ly-c-edge" value="#000000"></label><span class="ly-cprev" id="ly-cprev"></span></div>
-      <p class="muted ly-help" id="ly-c-help">For colours on YouTube, download “YouTube captions with colours”, then in YouTube Studio go to Subtitles → Add → Upload file → With timing.</p>`;
+      <div class="ly-colors"><span>Colours</span><label>Text <select id="ly-c-kind"><option value="solid">One colour</option><option value="grad">Gradient</option></select><input type="color" id="ly-c-text" value="#ffffff"><input type="color" id="ly-c-text2" value="#7cc7ff" hidden aria-label="Gradient end colour"></label><label>Sung word <input type="color" id="ly-c-hi" value="#ffd400"></label><label>Edge <select id="ly-c-et"><option value="3">Outline</option><option value="1">Hard shadow</option><option value="4">Soft shadow</option><option value="0">None</option></select><input type="color" id="ly-c-edge" value="#000000" aria-label="Edge colour"></label><span class="ly-cprev" id="ly-cprev"></span></div>
+      <p class="muted ly-help" id="ly-c-help">For colours and the edge on YouTube, download “YouTube captions with colours”, then in YouTube Studio go to Subtitles → Add → Upload file → With timing. The coloured .srt keeps the colours but not the edge.</p>`;
     drawLyLines(); setLyStyle(lyPick);
   }
   // ---- colour-coded captions (YouTube .ytt and coloured .srt) ----
-  const lyCol = () => ({ text: $('ly-c-text')?.value || '#ffffff', text2: $('ly-c-kind')?.value === 'grad' ? $('ly-c-text2').value : null, hi: $('ly-c-hi')?.value || '#ffd400', edge: $('ly-c-edge')?.value || '#000000' });
+  const lyCol = () => ({ text: $('ly-c-text')?.value || '#ffffff', text2: $('ly-c-kind')?.value === 'grad' ? $('ly-c-text2').value : null, hi: $('ly-c-hi')?.value || '#ffd400', edge: $('ly-c-edge')?.value || '#000000', et: $('ly-c-et')?.value ?? '3' });
   // colour of word i of n: the text colour, or a step along the gradient across the line
   const mix = (a, b, f) => '#' + [1, 3, 5].map((k) => Math.round(parseInt(a.slice(k, k + 2), 16) * (1 - f) + parseInt(b.slice(k, k + 2), 16) * f).toString(16).padStart(2, '0')).join('');
   const wordCol = (c, i, n) => (c.text2 && n > 1 ? mix(c.text, c.text2, i / (n - 1)) : c.text);
@@ -2554,7 +2554,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     const c = lyCol(), ms = (t) => Math.round(t * 1000), cues = colourCues(), pens = new Map();
     const penOf = (col) => { col = col.toUpperCase(); if (!pens.has(col)) pens.set(col, pens.size + 1); return pens.get(col); };
     const body = cues.map((q) => `<p t="${ms(q.s)}" d="${Math.max(1, ms(q.e) - ms(q.s))}" wp="1" ws="1">${q.parts.map(([t, col], i) => `<s p="${penOf(col)}">${xml(t + (i < q.parts.length - 1 ? ' ' : ''))}</s>`).join('')}</p>`).join('\n');
-    const head = [...pens].map(([col, id]) => `<pen id="${id}" fc="${col}" fo="254" bo="0" et="3" ec="${c.edge.toUpperCase()}" sz="110"/>`).join('\n');
+    const head = [...pens].map(([col, id]) => `<pen id="${id}" fc="${col}" fo="254" bo="0"${c.et !== '0' ? ` et="${c.et}" ec="${c.edge.toUpperCase()}"` : ''} sz="110"/>`).join('\n');
     return `<?xml version="1.0" encoding="utf-8"?>\n<timedtext format="3">\n<head>\n${head}\n<ws id="1" ju="2"/>\n<wp id="1" ap="7" ah="50" av="90"/>\n</head>\n<body>\n${body}\n</body>\n</timedtext>\n`;
   }
   function srtColour() {
@@ -2563,10 +2563,10 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
   function paintColPrev() {
     const el = $('ly-cprev'); if (!el) return; const c = lyCol(), ws = ['I', 'walked', 'along', 'the', 'river'], sung = result?.ly?.style === 'word' ? 2 : 0;
     el.innerHTML = ws.map((w, i) => `<b style="color:${i < sung ? c.hi : wordCol(c, i, ws.length)}">${w}</b>`).join(' ');
-    el.style.setProperty('--edge', c.edge);
+    const e = c.edge; el.querySelectorAll('b').forEach((b) => { b.style.textShadow = { 3: `-1px -1px 0 ${e},1px -1px 0 ${e},-1px 1px 0 ${e},1px 1px 0 ${e}`, 1: `2px 2px 0 ${e}`, 4: `1px 2px 4px ${e}`, 0: 'none' }[c.et]; });
   }
   out.addEventListener('input', (e) => { if (/^ly-c-/.test(e.target.id)) { if (e.target.id === 'ly-c-kind') $('ly-c-text2').hidden = e.target.value !== 'grad'; paintColPrev(); } });
-  out.addEventListener('change', (e) => { if (e.target.id === 'ly-c-kind') { $('ly-c-text2').hidden = e.target.value !== 'grad'; paintColPrev(); } });
+  out.addEventListener('change', (e) => { if (e.target.id === 'ly-c-kind') $('ly-c-text2').hidden = e.target.value !== 'grad'; if (/^ly-c-/.test(e.target.id)) paintColPrev(); });
   // Apply the global shift and copy lyric lines into result.segs (what every export reads).
   function syncSegs() {
     const ly = result.ly, sh = (t) => Math.max(0, t + ly.shift);
