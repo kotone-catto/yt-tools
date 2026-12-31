@@ -309,11 +309,12 @@ export async function searchChannel(raw, q, key, fetchFn = fetch) {
 // About 30 units for 500 uploads; no page scraping.
 export async function channelUploads(raw, key, fetchFn = fetch, max = 500) {
   const id = await resolveChannelId(parseInput(raw), key, fetchFn);
-  const d = await api('channels', { part: 'contentDetails,statistics', id }, key, fetchFn);
+  const d = await api('channels', { part: 'snippet,contentDetails,statistics', id }, key, fetchFn);
   const c = d.items?.[0];
   if (!c) throw new CheckError('Couldn’t find that channel. Check the link and try again.', 404);
   const r = await recentVideos(id, c.contentDetails.relatedPlaylists.uploads, key, fetchFn, Math.min(500, Math.max(50, max)), true);
-  return { ok: true, id, videos: r.videos, shortsMethod: r.shortsMethod, complete: !r.more, total: num(c.statistics.videoCount), checkedAt: new Date().toISOString() };
+  const channel = { id, name: c.snippet?.title || '', handle: c.snippet?.customUrl || null, avatar: bestThumb(c.snippet?.thumbnails), subscribers: c.statistics.hiddenSubscriberCount ? null : num(c.statistics.subscriberCount), url: `https://www.youtube.com/channel/${id}` };
+  return { ok: true, id, channel, videos: r.videos, shortsMethod: r.shortsMethod, complete: !r.more, total: num(c.statistics.videoCount), checkedAt: new Date().toISOString() };
 }
 export async function analyzeChannel(raw, key, fetchFn = fetch, given = null) {
   const input = given || parseInput(raw);

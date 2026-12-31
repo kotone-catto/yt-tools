@@ -703,7 +703,8 @@ function channelHtml(d) {
       <div><a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.name)}</a>
       <small>${[c.handle, c.country, 'joined ' + new Date(c.created).getFullYear()].filter(Boolean).map(esc).join(' · ')}</small></div></div>
     <p class="totals">${s.hidden ? 'Subscribers hidden' : `<b>${compact(s.subscribers)}</b> subscribers (${subNote})`} · <b>${compact(s.views)}</b> total views · <b>${full(s.videos)}</b> public videos</p>
-    <div class="period-bar"><span>Show</span><div class="seg mini" id="ch-period" role="group" aria-label="Period">${PERIOD_UI.map(([k, n]) => `<button type="button" data-period="${k}" class="${k === '30' ? 'on' : ''}">${n}</button>`).join('')}</div></div>
+    <div class="period-bar"><span>Show</span><div class="seg mini" id="ch-period" role="group" aria-label="Period">${PERIOD_UI.map(([k, n]) => `<button type="button" data-period="${k}" class="${k === '30' ? 'on' : ''}">${n}</button>`).join('')}</div>
+      <button type="button" class="copy ch-out-btn" data-ch-outliers="${esc(c.url)}">${AN_ICON}See this channel’s outliers</button></div>
     <div id="ch-tiles">${periodTiles(d, '30')}    </div>
     <div class="card ch-search" id="ch-search">
       <div class="an-head"><h2>Search this channel’s videos</h2><span class="muted">Titles, tags and descriptions</span></div>
@@ -725,6 +726,7 @@ function channelHtml(d) {
     <details><summary>Latest ${Math.min(12, d.videos.length)} uploads and how each did</summary><div class="vids">${vids || '<p class="muted">No public uploads.</p>'}</div>
       <p class="muted">“Usual” is the middle result of the last ${m.sample} uploads that are at least 3 days old, so one viral hit doesn’t throw it off. Views an hour are counted from when each video went up.</p></details>
     <div class="acts">
+      <button type="button" data-ch-outliers="${esc(c.url)}">See this channel’s outliers</button>
       <button type="button" data-act="compare">Compare with other channels</button>
       <button type="button" data-act="lab">Use its videos in the Thumbnail lab</button>
       <button type="button" data-act="calc">Open in the calculator</button>
@@ -797,7 +799,7 @@ function videoMonHtml(d) {
       <div><h2>Its channel</h2>
         <div class="who">${safeUrl(c.avatar) ? `<img src="${esc(c.avatar)}" alt="" referrerpolicy="no-referrer">` : ''}<div><a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.name)}</a><small>${c.stats.hidden ? 'subscribers hidden' : compact(c.stats.subscribers) + ' subscribers'}</small></div></div>
         <p><span class="pill ${c.verdict}">Channel: ${LABEL[c.verdict]}</span> <span class="muted">${esc(c.detail)}</span></p>
-        <div class="acts"><button type="button" data-act="whole">Check the whole channel</button><button type="button" data-act="deep">See full video details</button></div>
+        <div class="acts"><button type="button" data-act="whole">Check the whole channel</button><button type="button" data-ch-outliers="${esc(c.url)}">See this channel’s outliers</button><button type="button" data-act="deep">See full video details</button></div>
       </div>
     </div>
     <p class="muted">Numbers as of ${new Date(d.checkedAt).toLocaleString()}.</p>
@@ -959,6 +961,7 @@ $('video-form').addEventListener('submit', async (ev) => {
       <button type="button" data-act="outliers">Find outliers like this video</button>
       <button type="button" data-act="lab">Put this video next to my thumbnails</button>
       <button type="button" data-act="channel">Check this channel</button>
+      <button type="button" data-ch-outliers="${esc(c.url)}">See this channel’s outliers</button>
     </div>`;
     fillVideoScore(d);
   });
@@ -999,7 +1002,8 @@ function setMode(m) {
   $('o-ask').hidden = m === 'trending';
   $('o-q').hidden = false;
   $('o-video').hidden = m !== 'video';
-  $('o-q').placeholder = m === 'video' ? 'Search words (optional: filled from the video’s title)' : 'Topic, for example budget cameras';
+  $('o-region-wrap').hidden = false;
+  $('o-q').placeholder = m === 'video' ? 'Search words (optional: filled from the video’s title)' : 'A topic, or a channel link or @handle';
   $('o-period').disabled = m === 'trending';
   $('o-cat-wrap').hidden = m !== 'trending';
   if (m === 'trending') $('o-q').value = '';
@@ -1007,6 +1011,13 @@ function setMode(m) {
 $('o-modes').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setMode(b.dataset.mode); });
 $('o-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
+  // The topic box also takes a channel (link or @handle: that channel's outliers) or a video link (Like a video).
+  if (oMode === 'topic') {
+    const q = $('o-q').value.trim();
+    const isLink = /^(https?:\/\/)?((www|m|music)\.)?(youtube\.com|youtu\.be)\//i.test(q) || /^@[\w.\-·]{2,}$/u.test(q) || /^UC[\w-]{22}$/.test(q);
+    if (isLink && isVideoLink(q)) { setMode('video'); $('o-video').value = q; $('o-q').value = ''; }
+    else if (isLink) return channelOutliers(q);
+  }
   if (oMode === 'video' && $('o-video').value.trim() && !(await resolveQuery($('o-video'), 'video'))) return;
   const params = { mode: oMode, period: $('o-period').value, format: $('o-format').value, region: $('o-region').value, min: $('o-min').value };
   if (oMode !== 'trending') params.q = $('o-q').value.trim();
@@ -1020,6 +1031,11 @@ $('o-form').addEventListener('submit', async (ev) => {
     const d = await api('/api/outliers', params);
     if (oMode === 'video' && !$('o-q').value) $('o-q').value = d.query;
     const head = d.mode === 'trending' ? (d.region === 'WW' ? 'Trending worldwide' : `Trending in ${esc(countryName(d.region))}`) : `Results for “${esc(d.query)}”${d.seed ? ` (from “${esc(d.seed.title)}”)` : ''}`;
+    renderOutliers(d, head);
+  });
+});
+
+function renderOutliers(d, head, intro = '') {
     oResults = new Map(d.results.map((r) => [r.id, r]));
     const card = (r) => `
       <div class="oc">
@@ -1032,7 +1048,7 @@ $('o-form').addEventListener('submit', async (ev) => {
         <div class="muted">${esc(r.channel.name)} · ${r.channel.subscribers != null ? compact(r.channel.subscribers) + ' subs' : 'subs hidden'}</div>
         <div class="muted">${compact(r.views)} views · ${r.likes != null ? compact(r.likes) + ' likes' : 'likes hidden'} · ${ago(r.published)}</div>
         ${r.countries > 1 ? `<div class="muted">${r.countries >= 12 ? 'Trending in all 12 big countries checked' : `Trending in ${r.countries} of 12 big countries checked`}</div>` : ''}
-        <div class="muted">${vphFmt(r.vph)} views an hour · channel average ${compact(r.channel.avgViews)} a video</div>
+        <div class="muted">${vphFmt(r.vph)} views an hour · ${r.usualLabel ? esc(r.usualLabel) : `channel average ${compact(r.channel.avgViews)} a video`}</div>
         <button type="button" class="copy oa-btn" data-analyze="${esc(r.id)}">${AN_ICON}Analyze this outlier</button>
       </div>`;
     // Long videos and Shorts are kept apart: they're judged differently, so mixing them misleads.
@@ -1041,15 +1057,46 @@ $('o-form').addEventListener('submit', async (ev) => {
       const words = titleWords(list.filter((r) => (r.score || 0) >= 2), d.query);
       return `<div class="o-group" data-group="${key}">
         ${words.length ? `<div class="card"><h3>Words that keep showing up in these ${name.toLowerCase()}’ titles</h3><div class="chips">${words.map(([w, n]) => `<button type="button" class="chip" data-word="${esc(w)}">${esc(w)}<small>${n}</small></button>`).join('')}</div><p class="muted">Click a word to search outliers for it.</p></div>` : ''}
-        <p class="muted">${list.length} ${list.length === 1 ? name.toLowerCase().replace(/s$/, '') : name.toLowerCase()}, biggest hits first. The number on each thumbnail is how many times more views it got than that channel’s average video.</p>
+        <p class="muted">${list.length} ${list.length === 1 ? name.toLowerCase().replace(/s$/, '') : name.toLowerCase()}, biggest hits first. The number on each thumbnail is how many times more views it got than ${d.channel ? 'the channel’s nearby uploads usually get' : 'that channel’s average video'}.</p>
         ${tierKey()}
         <div class="ogrid">${list.map(card).join('')}</div></div>`;
     };
     const first = groups[0]?.[0];
-    $('o-out').innerHTML = `<h2 style="margin-top:28px">${head}</h2>
+    $('o-out').innerHTML = `<h2 style="margin-top:28px">${head}</h2>${intro}
       ${groups.length > 1 ? `<div class="seg kit-tabs" role="group" aria-label="Long videos or Shorts" id="o-split">${groups.map(([key, name, list]) => `<button type="button" data-split="${key}" class="${key === first ? 'on' : ''}">${name} <small>${list.length}</small></button>`).join('')}</div>` : ''}
       ${groups.length ? groups.map((g) => section(g).replace('class="o-group"', `class="o-group"${g[0] === first ? '' : ' hidden'}`)).join('') : '<p class="note">Nothing matched. Try a longer period, a lower minimum score, or broader words.</p>'}`;
+}
+
+// ---------- one channel's outliers ----------
+// Each upload is compared with the same channel's nearby uploads of the same kind (up to 15 before and after),
+// so an old hit isn't judged against today's bigger audience, and Shorts are only compared with Shorts.
+async function channelOutliers(link) {
+  if (!link) return;
+  busy($('o-form'), $('o-out'), 'Reading this channel’s uploads…', async () => {
+    const d = await api('/api/uploads', { url: link });
+    const days = { '7d': 7, '10d': 10, '20d': 20, '30d': 30, '90d': 90, '1y': 365 }[$('o-period').value] || null;
+    const fmt = $('o-format').value, min = Number($('o-min').value) || 0;
+    const vids = [...d.videos].sort((a, b) => Date.parse(a.published) - Date.parse(b.published)); // oldest → newest
+    const scored = vids.map((v, i) => {
+      const near = [];
+      for (let k = i - 1; k >= 0 && near.length < 15; k--) if (vids[k].isShort === v.isShort && vids[k].ageDays >= 3) near.push(vids[k].views);
+      let after = 0; for (let k = i + 1; k < vids.length && after < 15; k++) if (vids[k].isShort === v.isShort && vids[k].ageDays >= 3) { near.push(vids[k].views); after++; }
+      const base = near.length >= 3 ? median(near) : null;
+      return { ...v, base, score: base ? Math.round((v.views / base) * 10) / 10 : null };
+    });
+    const results = scored.filter((v) => (!days || v.ageDays <= days) && (fmt === 'any' || (fmt === 'short' ? v.isShort : !v.isShort)) && (min ? v.score != null && v.score >= min : true))
+      .sort((a, b) => (b.score ?? -1) - (a.score ?? -1))
+      .map((v) => ({ ...v, channel: { id: d.channel.id, name: d.channel.name, subscribers: d.channel.subscribers, avgViews: v.base }, usualLabel: v.base ? `their usual around then: ${compact(v.base)}` : 'too few nearby uploads to compare' }));
+    const label = { '7d': 'the last 7 days', '10d': 'the last 10 days', '20d': 'the last 20 days', '30d': 'the last 30 days', '90d': 'the last 90 days', '1y': 'the last year' }[$('o-period').value] || 'all time';
+    const intro = `<p class="muted">${esc(d.channel.name)}’s uploads from ${label}, each compared with their nearby uploads of the same kind${d.complete ? '' : ` · searched the newest ${d.videos.length} of ${full(d.total)} uploads`}. <button type="button" class="copy o-chk" data-o-check="${esc(d.channel.url)}">Check this channel</button></p>`;
+    renderOutliers({ ...d, query: '', results }, `Outliers on ${esc(d.channel.name)}`, intro);
   });
+}
+// "See this channel's outliers" from anywhere a channel is shown.
+function openChannelOutliers(url) { if (!url) return; setMode('topic'); $('o-q').value = url; go('outliers'); $('o-form').requestSubmit(); scrollTo(0, 0); }
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-ch-outliers]'); if (b) { openChannelOutliers(b.dataset.chOutliers); return; }
+  const c = e.target.closest('[data-o-check]'); if (c) { $('check-url').value = c.dataset.oCheck; go('check'); $('check-form').requestSubmit(); }
 });
 
 // ---------- analyze one outlier: why did it beat its channel's usual? ----------
