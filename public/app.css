@@ -894,3 +894,4 @@ html[data-badges=search] .cs-list .tbadge,html[data-badges=search] .oc .tbadge{d
 .tr-opts label[hidden]{display:none!important}
 .ly-style{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;margin:8px 0 4px}.ly-style>span:first-child{font-size:13px;font-weight:600;color:var(--mute)}.ly-style .seg{margin:0}.ly-style .muted{font-size:13px}
 .ly-w{transition:color .1s}.ly-lines li.now .ly-txt .ly-w{font-weight:500;color:var(--ink)}.ly-lines li .ly-w.sung{color:var(--accent)}.ly-lines li .ly-w.on{color:#fff;background:var(--accent);border-radius:5px;padding:0 3px;font-weight:700}
+.tr-lyrics[hidden]{display:none!important}

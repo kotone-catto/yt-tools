@@ -2394,8 +2394,21 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
       const ac = new (window.AudioContext || window.webkitAudioContext)();
       const audio = await ac.decodeAudioData(await file.arrayBuffer()); ac.close?.();
       const off = new OfflineAudioContext(1, Math.ceil(audio.duration * rate), rate);
-      const src = off.createBufferSource(); src.buffer = audio; src.connect(off.destination); src.start();
+      const src = off.createBufferSource(); src.buffer = audio;
+      if (song()) {
+        // Vocal focus for songs: cut the bass and drums that mask voices, keep the voice band, and even out
+        // loud and quiet parts so soft singing and whispers come up to a level Whisper can hear.
+        const hp = off.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 120; hp.Q.value = 0.7;
+        const hp2 = off.createBiquadFilter(); hp2.type = 'highpass'; hp2.frequency.value = 120; hp2.Q.value = 0.7;
+        const lp = off.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 7000; lp.Q.value = 0.7;
+        const presence = off.createBiquadFilter(); presence.type = 'peaking'; presence.frequency.value = 2500; presence.Q.value = 0.9; presence.gain.value = 4;
+        const comp = off.createDynamicsCompressor(); comp.threshold.value = -38; comp.knee.value = 12; comp.ratio.value = 6; comp.attack.value = 0.005; comp.release.value = 0.2;
+        const gain = off.createGain(); gain.gain.value = 2.2;
+        src.connect(hp); hp.connect(hp2); hp2.connect(presence); presence.connect(lp); lp.connect(comp); comp.connect(gain); gain.connect(off.destination);
+      } else src.connect(off.destination);
+      src.start();
       data = (await off.startRendering()).getChannelData(0);
+      if (song()) { let peak = 0; for (let i = 0; i < data.length; i += 4) peak = Math.max(peak, Math.abs(data[i])); if (peak > 0.99) { const g = 0.98 / peak; for (let i = 0; i < data.length; i++) data[i] *= g; } } // no clipping
     } catch { status('<p class="err">Couldn’t read any sound from that file. Try an MP4, MOV, WebM, MP3, M4A or WAV file.</p>'); return; }
     const secs = data.length / rate, mins = secs / 60;
     if (mins > 120) { status('<p class="err">That’s over 2 hours of audio, more than the daily free allowance. Try a shorter file.</p>'); return; }
