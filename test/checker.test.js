@@ -448,6 +448,10 @@ test('transcribe: sends audio, language and hint words to Whisper; friendly erro
   assert.equal((await handle(new Request('https://x/api/transcribe'), env)).status, 405);
   await handle(new Request('https://x/api/transcribe?mode=song', { method: 'POST', body }), env);
   assert.equal(got.input.vad_filter, false); assert.match(got.input.initial_prompt, /^Song lyrics/);
+  await handle(new Request('https://x/api/transcribe?mode=quiet', { method: 'POST', body }), env);
+  assert.equal(got.input.vad_filter, false); assert.equal(got.input.no_speech_threshold, 0.8);
+  await handle(new Request('https://x/api/transcribe?mode=noisy', { method: 'POST', body }), env);
+  assert.equal(got.input.vad_filter, true);
   const quota = { AI: { run: async () => { throw new Error('4006: you have used up your daily free allocation of 10,000 neurons'); } } };
   const q = await handle(new Request('https://x/api/transcribe', { method: 'POST', body }), quota);
   assert.equal(q.status, 429); assert.equal((await q.json()).code, 'ai-quota');

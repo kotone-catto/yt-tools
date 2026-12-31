@@ -2395,8 +2395,9 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
       const audio = await ac.decodeAudioData(await file.arrayBuffer()); ac.close?.();
       const off = new OfflineAudioContext(1, Math.ceil(audio.duration * rate), rate);
       const src = off.createBufferSource(); src.buffer = audio;
-      if (song()) {
-        // Vocal focus for songs: cut the bass and drums that mask voices, keep the voice band, and even out
+      const k = kind();
+      if (k === 'song' || k === 'noisy') {
+        // Vocal focus for songs and loud backgrounds: cut the bass and drums that mask voices, keep the voice band, and even out
         // loud and quiet parts so soft singing and whispers come up to a level Whisper can hear.
         const hp = off.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 120; hp.Q.value = 0.7;
         const hp2 = off.createBiquadFilter(); hp2.type = 'highpass'; hp2.frequency.value = 120; hp2.Q.value = 0.7;
@@ -2405,10 +2406,16 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
         const comp = off.createDynamicsCompressor(); comp.threshold.value = -38; comp.knee.value = 12; comp.ratio.value = 6; comp.attack.value = 0.005; comp.release.value = 0.2;
         const gain = off.createGain(); gain.gain.value = 2.2;
         src.connect(hp); hp.connect(hp2); hp2.connect(presence); presence.connect(lp); lp.connect(comp); comp.connect(gain); gain.connect(off.destination);
+      } else if (k === 'quiet' || k === 'phone') {
+        // Lift soft or uneven speech: even out the level and bring quiet parts up (phone audio also loses its rumble).
+        const hp = off.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = k === 'phone' ? 150 : 80;
+        const comp = off.createDynamicsCompressor(); comp.threshold.value = k === 'quiet' ? -45 : -35; comp.knee.value = 10; comp.ratio.value = k === 'quiet' ? 8 : 5; comp.attack.value = 0.004; comp.release.value = 0.25;
+        const gain = off.createGain(); gain.gain.value = k === 'quiet' ? 3 : 2;
+        src.connect(hp); hp.connect(comp); comp.connect(gain); gain.connect(off.destination);
       } else src.connect(off.destination);
       src.start();
       data = (await off.startRendering()).getChannelData(0);
-      if (song()) { let peak = 0; for (let i = 0; i < data.length; i += 4) peak = Math.max(peak, Math.abs(data[i])); if (peak > 0.99) { const g = 0.98 / peak; for (let i = 0; i < data.length; i++) data[i] *= g; } } // no clipping
+      if (k !== 'talk' && k !== 'interview' && k !== 'lesson') { let peak = 0; for (let i = 0; i < data.length; i += 4) peak = Math.max(peak, Math.abs(data[i])); if (peak > 0.99) { const g = 0.98 / peak; for (let i = 0; i < data.length; i++) data[i] *= g; } } // no clipping
     } catch { status('<p class="err">Couldn’t read any sound from that file. Try an MP4, MOV, WebM, MP3, M4A or WAV file.</p>'); return; }
     const secs = data.length / rate, mins = secs / 60;
     if (mins > 120) { status('<p class="err">That’s over 2 hours of audio, more than the daily free allowance. Try a shorter file.</p>'); return; }
@@ -2422,9 +2429,10 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
       for (let tries = 0; tries < 2 && !r; tries++) {
         try {
           // Songs with lyrics: show Whisper the stretch of lyrics it's most likely hearing next (where the alignment so far reached).
-          const words = $('tr-words').value.trim(), prev = lyricWords ? lyricWords.slice(Math.max(0, lyricPos(lyricWords, heard) - 3), lyricPos(lyricWords, heard) + 55).join(' ') : text.length ? text[text.length - 1].slice(-220) : '';
+          const hint = { interview: 'A conversation between people.', lesson: 'A tutorial explaining a topic step by step.' }[kind()] || '';
+          const words = [hint, $('tr-words').value.trim()].filter(Boolean).join(' '), prev = lyricWords ? lyricWords.slice(Math.max(0, lyricPos(lyricWords, heard) - 3), lyricPos(lyricWords, heard) + 55).join(' ') : text.length ? text[text.length - 1].slice(-220) : '';
           const mixed = lsel === 'mixed', useLang = mixed ? '' : lsel || lang;
-          const qs = new URLSearchParams({ mode: song() ? 'song' : 'speech', ...(useLang ? { lang: useLang } : {}), ...($('tr-translate').checked ? { task: 'translate' } : {}), ...(words || prev ? { prompt: [words, prev].filter(Boolean).join('. ') } : {}) });
+          const qs = new URLSearchParams({ mode: kind(), ...(useLang ? { lang: useLang } : {}), ...($('tr-translate').checked ? { task: 'translate' } : {}), ...(words || prev ? { prompt: [words, prev].filter(Boolean).join('. ') } : {}) });
           const res = await fetch('/api/transcribe?' + qs, { method: 'POST', body: blob, headers: { 'content-type': 'audio/wav' } });
           const j = await res.json().catch(() => ({}));
           if (j.ok) r = j; else if (j.code === 'ai-quota' || j.code === 'visitor-limit' || tries) { status(`<p class="err">${esc(j.error || 'The transcription service didn’t answer.')}</p>${segs.length ? '<p class="muted">Here’s what was done before it stopped:</p>' : ''}`); if (segs.length) finish(segs, text, [...langs].join(','), true); return; }
@@ -2544,12 +2552,13 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
   }
   function paint() {
     const box = $('tr-text'); if (!box || !result) return;
-    const none = `<p class="muted">No ${$('tr-mode').value === 'song' ? 'lyrics' : 'speech'} found in this file.</p>`;
+    const none = '<p class="muted">No speech found in this file.</p>';
     box.innerHTML = result.segs.length ? result.segs.map((x) => `<p><span class="tr-t">${stamp(x.start)}</span>${esc(x.text)}</p>`).join('') : none;
     $('tr-plain').innerHTML = result.segs.length ? (song() ? result.segs.map((x) => `<p>${esc(x.text)}</p>`).join('') : `<p>${esc(plain(false))}</p>`) : none;
   }
   const lyricsTask = () => document.querySelector('#tr-task .on')?.dataset.trtask === 'lyrics';
-  const song = () => lyricsTask() || $('tr-mode').value === 'song';
+  const song = () => lyricsTask(); // songs are handled on the Sync lyrics page
+  const kind = () => (lyricsTask() ? 'song' : $('tr-mode').value);
   const plain = (times) => (!times && result.ly ? result.ly.lines.map((l) => l.text).join('\n') : result.segs.map((x) => (times ? `[${stamp(x.start)}] ` : '') + x.text).join(times || song() ? '\n' : ' '));
   // LRC: [mm:ss.xx] per line, the format music players and lyric videos use.
   const lrcStamp = (t) => { t = Math.max(0, t); const m = Math.floor(t / 60), x = (t % 60).toFixed(2).padStart(5, '0'); return `[${String(m).padStart(2, '0')}:${x}]`; };
