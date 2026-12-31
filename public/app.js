@@ -2456,7 +2456,10 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
           // Songs with lyrics: show Whisper the stretch of lyrics it's most likely hearing next (where the alignment so far reached).
           const hint = { interview: 'A conversation between people.', lesson: 'A tutorial explaining a topic step by step.' }[kind()] || '';
           const words = [hint, $('tr-words').value.trim()].filter(Boolean).join(' '), prev = lyricWords ? joinToks(lyricWords.slice(Math.max(0, lyricPos(lyricWords, heard) - 3), lyricPos(lyricWords, heard) + 55)) : text.length ? text[text.length - 1].slice(-220) : '';
-          const mixed = lsel === 'mixed' || (!lsel && lyricLang === 'mixed'), useLang = mixed ? '' : lsel || lyricLang || lang;
+          // With lyrics on Auto detect the language is never locked from the first piece (any mix of languages works);
+          // it's set only when the lyrics' script points to one language.
+          const open = !lsel && lyricLines && (lyricLang === 'mixed' || lyricLang === 'open' || !lyricLang);
+          const mixed = lsel === 'mixed' || open, useLang = mixed ? '' : lsel || lyricLang || lang;
           const qs = new URLSearchParams({ mode: detected || kind(), ...(useLang ? { lang: useLang } : {}), ...($('tr-translate').checked ? { task: 'translate' } : {}), ...(words || prev ? { prompt: [words, prev].filter(Boolean).join('. ') } : {}) });
           const res = await fetch('/api/transcribe?' + qs, { method: 'POST', body: blob, headers: { 'content-type': 'audio/wav' } });
           const j = await res.json().catch(() => ({}));
@@ -2502,14 +2505,16 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
   const expandHeard = (heard) => heard.flatMap((h) => { if (!NOSPACE.test(h.w)) return [h]; const ch = [...h.w.replace(/\s+/g, '')], step = (h.e - h.s) / Math.max(1, ch.length); return ch.map((c, k) => ({ w: c, s: h.s + k * step, e: h.s + (k + 1) * step })); });
   // The song's language from its lyrics' writing system, for scripts that point to one language.
   function langFromText(t) {
-    const n = (re) => (t.match(re) || []).length, total = n(/\p{L}/gu) || 1;
-    const latin = n(/\p{Script=Latin}/gu) / total;
-    if (latin > 0.1 && latin < 0.9) return 'mixed'; // e.g. Korean or Japanese lyrics with English lines
-    if (n(/[\p{Script=Hiragana}\p{Script=Katakana}]/gu) / total > 0.05) return 'ja';
-    const share = [['ko', /\p{Script=Hangul}/gu], ['zh', /\p{Script=Han}/gu], ['th', /\p{Script=Thai}/gu], ['lo', /\p{Script=Lao}/gu], ['km', /\p{Script=Khmer}/gu], ['my', /\p{Script=Myanmar}/gu], ['ka', /\p{Script=Georgian}/gu], ['hy', /\p{Script=Armenian}/gu], ['el', /\p{Script=Greek}/gu], ['he', /\p{Script=Hebrew}/gu], ['am', /\p{Script=Ethiopic}/gu], ['bn', /\p{Script=Bengali}/gu], ['ta', /\p{Script=Tamil}/gu], ['te', /\p{Script=Telugu}/gu], ['kn', /\p{Script=Kannada}/gu], ['ml', /\p{Script=Malayalam}/gu], ['gu', /\p{Script=Gujarati}/gu], ['pa', /\p{Script=Gurmukhi}/gu], ['si', /\p{Script=Sinhala}/gu], ['bo', /\p{Script=Tibetan}/gu]];
-    // only when nearly all the lyrics are in that script: songs mixing languages (Korean and English…) are left open
-    for (const [code, re] of share) if (n(re) / total > 0.9) return code;
-    return null; // Latin, Cyrillic, Arabic, Devanagari… are shared by several languages: let the transcriber tell
+    // count letters per writing system (Japanese = kana plus the kanji used with them)
+    const n = (re) => (t.match(re) || []).length, kana = n(/[\p{Script=Hiragana}\p{Script=Katakana}]/gu);
+    const groups = [['ja', kana ? kana + n(/\p{Script=Han}/gu) : 0], ['zh', kana ? 0 : n(/\p{Script=Han}/gu)], ['ko', n(/\p{Script=Hangul}/gu)], ['th', n(/\p{Script=Thai}/gu)], ['lo', n(/\p{Script=Lao}/gu)], ['km', n(/\p{Script=Khmer}/gu)], ['my', n(/\p{Script=Myanmar}/gu)], ['ka', n(/\p{Script=Georgian}/gu)], ['hy', n(/\p{Script=Armenian}/gu)], ['el', n(/\p{Script=Greek}/gu)], ['he', n(/\p{Script=Hebrew}/gu)], ['am', n(/\p{Script=Ethiopic}/gu)], ['bn', n(/\p{Script=Bengali}/gu)], ['ta', n(/\p{Script=Tamil}/gu)], ['te', n(/\p{Script=Telugu}/gu)], ['kn', n(/\p{Script=Kannada}/gu)], ['ml', n(/\p{Script=Malayalam}/gu)], ['gu', n(/\p{Script=Gujarati}/gu)], ['pa', n(/\p{Script=Gurmukhi}/gu)], ['si', n(/\p{Script=Sinhala}/gu)], ['bo', n(/\p{Script=Tibetan}/gu)],
+      [null, n(/\p{Script=Latin}/gu)], [null, n(/\p{Script=Cyrillic}/gu)], [null, n(/\p{Script=Arabic}/gu)], [null, n(/\p{Script=Devanagari}/gu)]].filter((g) => g[1]);
+    const total = groups.reduce((a, g) => a + g[1], 0); if (!total) return null;
+    groups.sort((a, b) => b[1] - a[1]);
+    if (groups[0][1] / total < 0.9) return 'mixed'; // two or more writing systems: Korean + English, Japanese + Korean…
+    // one writing system: name the language only when that script belongs to one; Latin, Cyrillic, Arabic and
+    // Devanagari are shared (and songs often mix e.g. Spanish and English), so those stay open too
+    return groups[0][0] || 'open';
   }
   const norm = (w) => fold(w).replace(/[^\p{L}\p{N}']+/gu, '').replace(/'/g, '');
   const lev = (a, b) => { if (Math.abs(a.length - b.length) > 2) return 9; const d = Array.from({ length: b.length + 1 }, (_, j) => j); for (let i = 1; i <= a.length; i++) { let p = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, p + (a[i - 1] === b[j - 1] ? 0 : 1)); p = t; } } return d[b.length]; };
