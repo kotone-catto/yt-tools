@@ -2316,7 +2316,16 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
       if (!listNo && /[.!?…]["”’)]?$/.test(w[0].trim()) || (songMode && /,$/.test(w[0].trim()) && cur.length > 3)) flush();
     });
     flush();
-    return out;
+    // tidy up: a line that's only a list number joins the next line; a one-word ending joins the line before
+    const tidy = [];
+    for (let i = 0; i < out.length; i++) {
+      const l = out[i], nx = out[i + 1];
+      if (/^\d+[.)]?$/.test(l.text) && nx && nx.start - l.end < 2.5) { out[i + 1] = { start: l.start, end: nx.end, text: l.text + ' ' + nx.text }; continue; }
+      const last = tidy[tidy.length - 1];
+      if (last && !/\s/.test(l.text) && !/[.!?…]$/.test(last.text) && l.start - last.end < 1 && (last.text + ' ' + l.text).length <= maxLen + 18) { last.text += ' ' + l.text; last.end = l.end; continue; }
+      tidy.push(l);
+    }
+    return tidy;
   }
   async function go(file) {
     if (!file) return;
