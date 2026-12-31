@@ -899,3 +899,6 @@ html[data-badges=search] .cs-list .tbadge,html[data-badges=search] .oc .tbadge{d
 select option{background-color:light-dark(#ffffff,#1e1e24);color:light-dark(#1d1d1f,#f5f5f7)}
 select option:checked{background-color:var(--accent);color:#fff}
 .ly-style-pre{margin:0 0 12px}.ly-style[hidden]{display:none!important}
+.ly-colors{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:12px 0 2px;font-size:13px;font-weight:600;color:var(--mute)}
+.ly-colors label{display:flex;gap:6px;align-items:center}.ly-colors input[type=color]{width:34px;height:28px;min-height:0;padding:2px;border-radius:8px;cursor:pointer}
+.ly-cprev{padding:6px 12px;border-radius:10px;background:#3a3f4b linear-gradient(135deg,#2b3a55,#5a3d5c);font-size:15px}.ly-cprev b{font-weight:800;text-shadow:-1px -1px 0 var(--edge),1px -1px 0 var(--edge),-1px 1px 0 var(--edge),1px 1px 0 var(--edge)}

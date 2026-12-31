@@ -2521,9 +2521,45 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
       <p class="muted ly-help">Click a line to jump there. While it plays, click a line’s time to set it to “now”, or use − / + to nudge it by a tenth of a second.</p>
       <ol class="ly-lines" id="ly-lines"></ol>
       <div class="tr-cols ly-copy"><div class="copyrow"><h3>Timed lyrics</h3><button type="button" class="copy" data-tr="copy-times">Copy</button></div><div class="copyrow"><h3>Plain lyrics</h3><button type="button" class="copy" data-tr="copy-plain">Copy</button></div></div>
-      <div class="tr-dl"><label>Download as<select id="tr-fmt">${TR_FORMATS.map(([k, n]) => `<option value="${k}"${k === 'lrc' ? ' selected' : ''}>${n}</option>`).join('')}<option value="elrc">Lyrics with word timing, karaoke (.lrc)</option></select></label><button type="button" data-tr="dl">Download</button></div>`;
+      <div class="tr-dl"><label>Download as<select id="tr-fmt">${TR_FORMATS.map(([k, n]) => `<option value="${k}"${k === 'lrc' ? ' selected' : ''}>${n}</option>`).join('')}<option value="elrc">Lyrics with word timing, karaoke (.lrc)</option><option value="ytt">YouTube captions with colours (.ytt)</option><option value="srtc">Subtitles with colours (.srt)</option></select></label><button type="button" data-tr="dl">Download</button></div>
+      <div class="ly-colors"><span>Colours</span><label>Text <input type="color" id="ly-c-text" value="#ffffff"></label><label>Sung word <input type="color" id="ly-c-hi" value="#ffd400"></label><label>Outline <input type="color" id="ly-c-edge" value="#000000"></label><span class="ly-cprev" id="ly-cprev"></span></div>
+      <p class="muted ly-help" id="ly-c-help">For colours on YouTube, download “YouTube captions with colours”, then in YouTube Studio go to Subtitles → Add → Upload file → With timing.</p>`;
     drawLyLines(); setLyStyle(lyPick);
   }
+  // ---- colour-coded captions (YouTube .ytt and coloured .srt) ----
+  const lyCol = () => ({ text: $('ly-c-text')?.value || '#ffffff', hi: $('ly-c-hi')?.value || '#ffd400', edge: $('ly-c-edge')?.value || '#000000' });
+  // Cues for coloured captions. Word by word: the line stays on screen and each word turns the sung colour as it's sung
+  // (one cue per word, the same line with more of it coloured). Line by line: one cue per line in the text colour.
+  function colourCues() {
+    const ly = result.ly, sh = (t) => Math.max(0, t + ly.shift), out = [];
+    ly.lines.forEach((l) => {
+      if (ly.style !== 'word') { out.push({ s: sh(l.start), e: sh(l.end), parts: [[l.text, false]] }); return; }
+      l.words.forEach((w, k) => {
+        const e = k + 1 < l.words.length ? l.words[k + 1].t : l.end;
+        out.push({ s: sh(w.t), e: sh(Math.max(e, w.t + 0.05)), parts: [[l.words.slice(0, k + 1).map((x) => x.w).join(' '), true], [l.words.slice(k + 1).map((x) => x.w).join(' '), false]].filter((x) => x[0]) });
+      });
+    });
+    out.forEach((c, i) => { const nx = out[i + 1]; if (nx && c.e > nx.s) c.e = Math.max(c.s + 0.04, nx.s); }); // never overlapping
+    return out;
+  }
+  const xml = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  // YouTube's own timed-text format (SRV3): pens carry the colours and a dark outline so lyrics read on any video.
+  function ytt() {
+    const c = lyCol(), ms = (t) => Math.round(t * 1000);
+    const pen = (id, fc) => `<pen id="${id}" fc="${fc.toUpperCase()}" fo="254" bo="0" et="3" ec="${c.edge.toUpperCase()}" sz="110"/>`;
+    const body = colourCues().map((q) => `<p t="${ms(q.s)}" d="${Math.max(1, ms(q.e) - ms(q.s))}" wp="1" ws="1">${q.parts.map(([t, sung], i) => `<s p="${sung ? 1 : 2}">${xml(t + (i < q.parts.length - 1 ? ' ' : ''))}</s>`).join('')}</p>`).join('\n');
+    return `<?xml version="1.0" encoding="utf-8"?>\n<timedtext format="3">\n<head>\n${pen(1, result.ly.style === 'word' ? c.hi : c.text)}\n${pen(2, c.text)}\n<ws id="1" ju="2"/>\n<wp id="1" ap="7" ah="50" av="90"/>\n</head>\n<body>\n${body}\n</body>\n</timedtext>\n`;
+  }
+  function srtColour() {
+    const c = lyCol(), font = (t, col) => `<font color="${col}">${t}</font>`;
+    return colourCues().map((q, i) => `${i + 1}\n${stamp(q.s, true)} --> ${stamp(q.e, true)}\n${q.parts.map(([t, sung]) => font(t, sung && result.ly.style === 'word' ? c.hi : c.text)).join(' ')}\n`).join('\n');
+  }
+  function paintColPrev() {
+    const el = $('ly-cprev'); if (!el) return; const c = lyCol(), word = result?.ly?.style === 'word';
+    el.innerHTML = word ? `<b style="color:${c.hi}">I walked</b> <b style="color:${c.text}">along the river</b>` : `<b style="color:${c.text}">I walked along the river</b>`;
+    el.style.setProperty('--edge', c.edge);
+  }
+  out.addEventListener('input', (e) => { if (/^ly-c-/.test(e.target.id)) paintColPrev(); });
   // Apply the global shift and copy lyric lines into result.segs (what every export reads).
   function syncSegs() {
     const ly = result.ly, sh = (t) => Math.max(0, t + ly.shift);
@@ -2595,6 +2631,8 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     srt: () => ['srt', srt()],
     vtt: () => ['vtt', 'WEBVTT\n\n' + result.segs.map((x, i) => `${vttStamp(x.start)} --> ${vttStamp(cueEnd(i))}\n${x.text}\n`).join('\n')],
     lrc: () => (result.ly?.style === 'word' ? TR_MAKE.elrc() : ['lrc', lrc()]),
+    ytt: () => ['ytt', ytt()],
+    srtc: () => ['srt', srtColour()],
     // Enhanced LRC: each line, then each word with its own time, for karaoke-style lyric videos.
     elrc: () => ['lrc', [`[ti:${fileBase.replace(/[-_]+/g, ' ')}]`, '[by:YT Tools lyrics sync]', ...(result.ly ? result.ly.lines.map((l) => lrcStamp(l.start + result.ly.shift) + l.words.map((w) => `<${lrcStamp(w.t + result.ly.shift).slice(1, -1)}>${w.w}`).join(' ')) : result.segs.map((x) => lrcStamp(x.start) + x.text))].join('\n') + '\n'],
     csv: () => ['csv', '\ufeff' + ['start_seconds,end_seconds,start,text', ...result.segs.map((x) => [x.start.toFixed(2), x.end.toFixed(2), stamp(x.start), csvCell(x.text)].join(','))].join('\n') + '\n'],
@@ -2611,7 +2649,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     const k = b.dataset.tr;
     if (k === 'copy-times') copyText(plain(true), b);
     if (k === 'copy-plain') copyText(plain(false), b);
-    if (k === 'dl') { const f = $('tr-fmt').value, [ext, body] = TR_MAKE[f](); save(`${fileBase}${f === 'times' ? '-with-times' : f === 'elrc' ? '-karaoke' : ''}.${ext}`, body); }
+    if (k === 'dl') { const f = $('tr-fmt').value, [ext, body] = TR_MAKE[f](); save(`${fileBase}${f === 'times' ? '-with-times' : f === 'elrc' ? '-karaoke' : f === 'srtc' ? '-colour' : ''}.${ext}`, body); }
   });
   const LY_NOTES = { line: 'Each line lights up when it’s sung; downloads have one entry per line.', word: 'Each word lights up as it’s sung; downloads are timed word by word (LRC becomes karaoke LRC).' };
   let lyPick = 'line';
@@ -2621,7 +2659,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     lyPick = v;
     document.querySelectorAll('[data-ly-pre],[data-ly-style]').forEach((x) => x.classList.toggle('on', (x.dataset.lyPre || x.dataset.lyStyle) === v));
     $('ly-pre-note').textContent = LY_NOTES[v]; if ($('ly-style-note')) $('ly-style-note').textContent = LY_NOTES[v];
-    if (result?.ly) { result.ly.style = v; syncSegs(); drawLyLines(); lyFollow(); }
+    if (result?.ly) { result.ly.style = v; syncSegs(); drawLyLines(); lyFollow(); paintColPrev(); }
   }
   $('tr-task').addEventListener('click', (e) => {
     const b = e.target.closest('[data-trtask]'); if (!b) return;
