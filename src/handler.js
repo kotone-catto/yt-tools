@@ -115,7 +115,7 @@ async function transcribe(request, env) {
       // Songs: don't skip sung parts as "not speech", and tell Whisper it is lyrics; speech: skip silence and noise.
       ? { audio: btoa(bin), vad_filter: false, no_speech_threshold: 0.85, condition_on_previous_text: false, beam_size: 5, initial_prompt: ('Song lyrics. ' + prompt).trim(), ...(/^[a-z]{2,3}$/.test(lang) ? { language: lang } : {}), ...(task === 'translate' ? { task } : {}) }
       : { audio: btoa(bin), vad_filter: true, condition_on_previous_text: false, beam_size: 5, ...(prompt ? { initial_prompt: prompt } : {}), ...(/^[a-z]{2,3}$/.test(lang) ? { language: lang } : {}), ...(task === 'translate' ? { task } : {}) });
-    return json({ ok: true, language: r.transcription_info?.language || null, text: r.text || '', segments: (r.segments || []).map((x) => ({ start: x.start, end: x.end, text: x.text })) });
+    return json({ ok: true, language: r.transcription_info?.language || null, text: r.text || '', segments: (r.segments || []).map((x) => ({ start: x.start, end: x.end, text: x.text, ...(x.words?.length ? { words: x.words.map((w) => [w.word, w.start, w.end]) } : {}) })) });
   } catch (e) {
     const m = String(e?.message || e);
     if (/4006|neurons|daily free allocation|quota|limit/i.test(m)) return json({ ok: false, code: 'ai-quota', error: 'Today’s free transcription allowance is used up. It resets at midnight UTC.' }, 429);

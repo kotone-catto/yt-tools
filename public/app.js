@@ -2297,6 +2297,21 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     }
     out.push(data.length); return out;
   }
+  // Rebuild lines from word timings so each line starts exactly when it's said: break at the end of a sentence,
+  // at a pause, or when a line gets long (subtitle length). Songs break on the singer's pauses and commas.
+  function lines(words, off) {
+    const songMode = $('tr-mode').value === 'song', maxLen = songMode ? 48 : 42, maxDur = songMode ? 8 : 6, gapBreak = songMode ? 0.35 : 0.6;
+    const out = []; let cur = [];
+    const flush = () => { if (!cur.length) return; const text = cur.map((w) => w[0]).join('').replace(/\s+/g, ' ').trim(); if (text) out.push({ start: cur[0][1] + off, end: cur[cur.length - 1][2] + off, text }); cur = []; };
+    words.forEach((w, i) => {
+      const prev = cur[cur.length - 1];
+      if (prev && (w[1] - prev[2] > gapBreak || (cur.map((x) => x[0]).join('').trim().length + w[0].length > maxLen && /[,;:]$/.test(prev[0].trim()) === false && cur.length > 2) || w[2] - cur[0][1] > maxDur)) flush();
+      cur.push(w);
+      if (/[.!?…]["”’)]?$/.test(w[0].trim()) || (songMode && /,$/.test(w[0].trim()) && cur.length > 3)) flush();
+    });
+    flush();
+    return out;
+  }
   async function go(file) {
     if (!file) return;
     const me = ++run; result = null; fileBase = file.name.replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').slice(0, 60) || 'transcript';
@@ -2331,7 +2346,8 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
       }
       lang = lang || r.language; // keep the first piece's language for the rest, so it stays consistent (not in Mixed mode)
       if (r.language) langs.add(r.language);
-      if (r.segments.length) r.segments.forEach((x) => segs.push({ start: x.start + off, end: x.end + off, text: x.text.trim() })); else if (r.text.trim()) segs.push({ start: off, end: cp[k + 1] / rate, text: r.text.trim() });
+      if (r.segments.length) r.segments.forEach((x) => (x.words?.length ? lines(x.words, off) : [{ start: x.start + off, end: x.end + off, text: x.text.trim() }]).forEach((l) => segs.push(l)));
+      else if (r.text.trim()) segs.push({ start: off, end: cp[k + 1] / rate, text: r.text.trim() });
       text.push(r.text.trim());
     }
     finish(segs, text, [...langs].join(','), false);
