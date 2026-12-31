@@ -2267,6 +2267,10 @@ const liquid = (() => {
   });
 }
 // ---------- transcript: what's said in a video ----------
+// Every language Whisper understands; names are shown in the visitor's own language.
+const WHISPER_LANGS = 'en zh es hi ar bn pt ru ja de fr ur id tr ko it vi pl uk nl th fa ta te mr gu kn ml pa ms tl fil sw he el cs ro hu sv da fi no nn sk bg hr sr bs sl lt lv et mk sq hy ka az kk uz tg tk mn ne si km lo my am so ha yo sn ln mg af ca eu gl cy ga mt is fo lb oc br la sa yi ps sd as bo tt ba be ht haw mi jw su yue'.split(' ').filter((c) => c !== 'fil' && c !== 'ga');
+{ const sel = document.getElementById('tr-lang'); let dn = null; try { dn = new Intl.DisplayNames([navigator.language || 'en'], { type: 'language' }); } catch {}
+  WHISPER_LANGS.map((c) => [c, (dn && dn.of(c === 'jw' ? 'jv' : c)) || c]).sort((a, b) => a[1].localeCompare(b[1])).forEach(([c, n]) => sel.insertAdjacentHTML('beforeend', `<option value="${c}">${n}</option>`)); }
 const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.txt)'], ['srt', 'Subtitles for YouTube and editors (.srt)'], ['vtt', 'Web subtitles (.vtt)'], ['lrc', 'Song lyrics with timing (.lrc)'], ['csv', 'Spreadsheet (.csv)'], ['json', 'For apps and developers (.json)']];
 // The browser decodes the file's sound, turns it into small 16 kHz mono pieces of about 30 seconds (cut at
 // quiet moments so words aren't split), and the site's server transcribes each piece with Whisper.
@@ -2308,7 +2312,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     } catch { status('<p class="err">Couldn’t read any sound from that file. Try an MP4, MOV, WebM, MP3, M4A or WAV file.</p>'); return; }
     const secs = data.length / rate, mins = secs / 60;
     if (mins > 120) { status('<p class="err">That’s over 2 hours of audio, more than the daily free allowance. Try a shorter file.</p>'); return; }
-    const cp = cuts(data, rate), pieces = cp.length - 1, segs = []; let text = [], lang = null;
+    const cp = cuts(data, rate), pieces = cp.length - 1, segs = []; let text = [], lang = null; const langs = new Set();
     const lsel = $('tr-lang').value;
     for (let k = 0; k < pieces; k++) {
       if (me !== run) return;
@@ -2318,23 +2322,25 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
       for (let tries = 0; tries < 2 && !r; tries++) {
         try {
           const words = $('tr-words').value.trim(), prev = text.length ? text[text.length - 1].slice(-220) : '';
-          const qs = new URLSearchParams({ mode: $('tr-mode').value, ...(lsel || lang ? { lang: lsel || lang } : {}), ...(words || prev ? { prompt: [words, prev].filter(Boolean).join('. ') } : {}) });
+          const mixed = lsel === 'mixed', useLang = mixed ? '' : lsel || lang;
+          const qs = new URLSearchParams({ mode: $('tr-mode').value, ...(useLang ? { lang: useLang } : {}), ...($('tr-translate').checked ? { task: 'translate' } : {}), ...(words || prev ? { prompt: [words, prev].filter(Boolean).join('. ') } : {}) });
           const res = await fetch('/api/transcribe?' + qs, { method: 'POST', body: blob, headers: { 'content-type': 'audio/wav' } });
           const j = await res.json().catch(() => ({}));
-          if (j.ok) r = j; else if (j.code === 'ai-quota' || tries) { status(`<p class="err">${esc(j.error || 'The transcription service didn’t answer.')}</p>${segs.length ? '<p class="muted">Here’s what was done before it stopped:</p>' : ''}`); if (segs.length) finish(segs, text, lang, true); return; }
+          if (j.ok) r = j; else if (j.code === 'ai-quota' || tries) { status(`<p class="err">${esc(j.error || 'The transcription service didn’t answer.')}</p>${segs.length ? '<p class="muted">Here’s what was done before it stopped:</p>' : ''}`); if (segs.length) finish(segs, text, [...langs].join(','), true); return; }
         } catch { if (tries) { status('<p class="err">Couldn’t reach the site. Check your connection and try again.</p>'); return; } }
       }
-      lang = lang || r.language; // keep the first piece's language for the rest, so it stays consistent
+      lang = lang || r.language; // keep the first piece's language for the rest, so it stays consistent (not in Mixed mode)
+      if (r.language) langs.add(r.language);
       if (r.segments.length) r.segments.forEach((x) => segs.push({ start: x.start + off, end: x.end + off, text: x.text.trim() })); else if (r.text.trim()) segs.push({ start: off, end: cp[k + 1] / rate, text: r.text.trim() });
       text.push(r.text.trim());
     }
-    finish(segs, text, lang, false);
+    finish(segs, text, [...langs].join(','), false);
   }
   function finish(segs, text, lang, partial) {
     result = { segs: segs.filter((x) => x.text), lang };
     const words = result.segs.reduce((t, x) => t + x.text.split(/\s+/).filter(Boolean).length, 0);
     const head = $('tr-out').querySelector('.err')?.outerHTML || '';
-    out.innerHTML = `${partial ? head : ''}<p class="muted tr-sum">${words.toLocaleString()} words${lang ? ` · ${esc(new Intl.DisplayNames([navigator.language || 'en'], { type: 'language' }).of(lang) || lang)}` : ''}</p>
+    out.innerHTML = `${partial ? head : ''}<p class="muted tr-sum">${words.toLocaleString()} words${lang ? ` · ${esc(lang.split(',').map((c) => { try { return new Intl.DisplayNames([navigator.language || 'en'], { type: 'language' }).of(c === 'jw' ? 'jv' : c); } catch { return c; } }).join(', '))}` : ''}${$('tr-translate').checked ? ' · translated into English' : ''}</p>
       <div class="tr-cols">
         <div><div class="copyrow"><h3>With times</h3><button type="button" class="copy" data-tr="copy-times">Copy</button></div><div class="tr-text" id="tr-text"></div></div>
         <div><div class="copyrow"><h3>Plain text</h3><button type="button" class="copy" data-tr="copy-plain">Copy</button></div><div class="tr-text tr-plain" id="tr-plain"></div></div>

@@ -106,15 +106,15 @@ async function transcribe(request, env) {
   const u = new URL(request.url), lang = (u.searchParams.get('lang') || '').toLowerCase();
   // Context for accuracy: names/words to get right, plus the end of the previous piece (Whisper's initial_prompt).
   const prompt = (u.searchParams.get('prompt') || '').replace(/\s+/g, ' ').trim().slice(0, 400);
-  const song = u.searchParams.get('mode') === 'song';
+  const song = u.searchParams.get('mode') === 'song', task = u.searchParams.get('task');
   // base64 the WAV in slices (large strings in one go are slow)
   const bytes = new Uint8Array(body); let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
   try {
     const r = await env.AI.run(WHISPER, song
       // Songs: don't skip sung parts as "not speech", and tell Whisper it is lyrics; speech: skip silence and noise.
-      ? { audio: btoa(bin), vad_filter: false, no_speech_threshold: 0.85, condition_on_previous_text: false, beam_size: 5, initial_prompt: ('Song lyrics. ' + prompt).trim(), ...(/^[a-z]{2}$/.test(lang) ? { language: lang } : {}) }
-      : { audio: btoa(bin), vad_filter: true, condition_on_previous_text: false, beam_size: 5, ...(prompt ? { initial_prompt: prompt } : {}), ...(/^[a-z]{2}$/.test(lang) ? { language: lang } : {}) });
+      ? { audio: btoa(bin), vad_filter: false, no_speech_threshold: 0.85, condition_on_previous_text: false, beam_size: 5, initial_prompt: ('Song lyrics. ' + prompt).trim(), ...(/^[a-z]{2,3}$/.test(lang) ? { language: lang } : {}), ...(task === 'translate' ? { task } : {}) }
+      : { audio: btoa(bin), vad_filter: true, condition_on_previous_text: false, beam_size: 5, ...(prompt ? { initial_prompt: prompt } : {}), ...(/^[a-z]{2,3}$/.test(lang) ? { language: lang } : {}), ...(task === 'translate' ? { task } : {}) });
     return json({ ok: true, language: r.transcription_info?.language || null, text: r.text || '', segments: (r.segments || []).map((x) => ({ start: x.start, end: x.end, text: x.text })) });
   } catch (e) {
     const m = String(e?.message || e);
