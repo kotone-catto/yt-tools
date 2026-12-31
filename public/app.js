@@ -2344,6 +2344,12 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     }
     out.push(data.length); return out;
   }
+  // Whisper quirk: the first word after a pause often gets a start time that stretches back over the silence
+  // (its end time is right). If a word lasts far longer than a word that size can, start it just before its end.
+  function fixStart(word, start, end) {
+    const chars = word.replace(/[^\p{L}\p{N}]/gu, '').length || 1, longest = Math.max(0.6, chars * 0.13);
+    return end - start > longest ? end - Math.min(0.55, Math.max(0.18, chars * 0.08)) : start;
+  }
   // Rebuild lines from word timings so each line starts exactly when it's said: break at the end of a sentence,
   // at a pause, or when a line gets long (subtitle length). Songs break on the singer's pauses and commas.
   function lines(words, off) {
@@ -2413,6 +2419,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
       }
       lang = lang || r.language; // keep the first piece's language for the rest, so it stays consistent (not in Mixed mode)
       if (r.language) langs.add(r.language);
+      r.segments.forEach((x) => { if (x.words) x.words = x.words.map((w) => [w[0], fixStart(w[0], w[1], w[2]), w[2]]); });
       if (r.segments.length) r.segments.forEach((x) => (x.words?.length ? lines(x.words, off) : [{ start: x.start + off, end: x.end + off, text: x.text.trim() }]).forEach((l) => segs.push(l)));
       else if (r.text.trim()) segs.push({ start: off, end: cp[k + 1] / rate, text: r.text.trim() });
       text.push(r.text.trim());
