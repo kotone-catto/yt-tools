@@ -2267,6 +2267,7 @@ const liquid = (() => {
   });
 }
 // ---------- transcript: what's said in a video ----------
+const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.txt)'], ['srt', 'Subtitles for YouTube and editors (.srt)'], ['vtt', 'Web subtitles (.vtt)'], ['lrc', 'Song lyrics with timing (.lrc)'], ['csv', 'Spreadsheet (.csv)'], ['json', 'For apps and developers (.json)']];
 // The browser decodes the file's sound, turns it into small 16 kHz mono pieces of about 30 seconds (cut at
 // quiet moments so words aren't split), and the site's server transcribes each piece with Whisper.
 {
@@ -2317,7 +2318,7 @@ const liquid = (() => {
       for (let tries = 0; tries < 2 && !r; tries++) {
         try {
           const words = $('tr-words').value.trim(), prev = text.length ? text[text.length - 1].slice(-220) : '';
-          const qs = new URLSearchParams({ ...(lsel || lang ? { lang: lsel || lang } : {}), ...(words || prev ? { prompt: [words, prev].filter(Boolean).join('. ') } : {}) });
+          const qs = new URLSearchParams({ mode: $('tr-mode').value, ...(lsel || lang ? { lang: lsel || lang } : {}), ...(words || prev ? { prompt: [words, prev].filter(Boolean).join('. ') } : {}) });
           const res = await fetch('/api/transcribe?' + qs, { method: 'POST', body: blob, headers: { 'content-type': 'audio/wav' } });
           const j = await res.json().catch(() => ({}));
           if (j.ok) r = j; else if (j.code === 'ai-quota' || tries) { status(`<p class="err">${esc(j.error || 'The transcription service didn’t answer.')}</p>${segs.length ? '<p class="muted">Here’s what was done before it stopped:</p>' : ''}`); if (segs.length) finish(segs, text, lang, true); return; }
@@ -2333,28 +2334,46 @@ const liquid = (() => {
     result = { segs: segs.filter((x) => x.text), lang };
     const words = result.segs.reduce((t, x) => t + x.text.split(/\s+/).filter(Boolean).length, 0);
     const head = $('tr-out').querySelector('.err')?.outerHTML || '';
-    out.innerHTML = `${partial ? head : ''}<div class="tr-head"><span class="muted">${words.toLocaleString()} words${lang ? ` · ${esc(new Intl.DisplayNames([navigator.language || 'en'], { type: 'language' }).of(lang) || lang)}` : ''}</span>
-      <label class="tr-times"><input type="checkbox" id="tr-times" checked> Show times</label></div>
-      <div class="tr-text" id="tr-text"></div>
-      <div class="acts tr-acts"><button type="button" class="copy" data-tr="copy">Copy text</button><button type="button" class="copy" data-tr="txt">Download .txt</button><button type="button" class="copy" data-tr="srt">Download .srt subtitles</button></div>`;
+    out.innerHTML = `${partial ? head : ''}<p class="muted tr-sum">${words.toLocaleString()} words${lang ? ` · ${esc(new Intl.DisplayNames([navigator.language || 'en'], { type: 'language' }).of(lang) || lang)}` : ''}</p>
+      <div class="tr-cols">
+        <div><div class="copyrow"><h3>With times</h3><button type="button" class="copy" data-tr="copy-times">Copy</button></div><div class="tr-text" id="tr-text"></div></div>
+        <div><div class="copyrow"><h3>Plain text</h3><button type="button" class="copy" data-tr="copy-plain">Copy</button></div><div class="tr-text tr-plain" id="tr-plain"></div></div>
+      </div>
+      <div class="tr-dl"><label>Download as<select id="tr-fmt">${TR_FORMATS.map(([k, n]) => `<option value="${k}"${k === (song() ? 'lrc' : 'txt') ? ' selected' : ''}>${n}</option>`).join('')}</select></label><button type="button" data-tr="dl">Download</button></div>`;
     paint();
   }
   function paint() {
     const box = $('tr-text'); if (!box || !result) return;
-    const times = $('tr-times').checked;
-    box.innerHTML = result.segs.length ? result.segs.map((x) => `<p>${times ? `<span class="tr-t">${stamp(x.start)}</span>` : ''}${esc(x.text)}</p>`).join('') : '<p class="muted">No speech found in this file.</p>';
+    const none = `<p class="muted">No ${$('tr-mode').value === 'song' ? 'lyrics' : 'speech'} found in this file.</p>`;
+    box.innerHTML = result.segs.length ? result.segs.map((x) => `<p><span class="tr-t">${stamp(x.start)}</span>${esc(x.text)}</p>`).join('') : none;
+    $('tr-plain').innerHTML = result.segs.length ? (song() ? result.segs.map((x) => `<p>${esc(x.text)}</p>`).join('') : `<p>${esc(plain(false))}</p>`) : none;
   }
-  const plain = (times) => result.segs.map((x) => (times ? `[${stamp(x.start)}] ` : '') + x.text).join(times ? '\n' : ' ');
+  const song = () => $('tr-mode').value === 'song';
+  const plain = (times) => result.segs.map((x) => (times ? `[${stamp(x.start)}] ` : '') + x.text).join(times || song() ? '\n' : ' ');
+  // LRC: [mm:ss.xx] per line, the format music players and lyric videos use.
+  const lrcStamp = (t) => { t = Math.max(0, t); const m = Math.floor(t / 60), x = (t % 60).toFixed(2).padStart(5, '0'); return `[${String(m).padStart(2, '0')}:${x}]`; };
+  // Every download format: [file extension, contents].
+  const vttStamp = (t) => stamp(t, true).replace(',', '.');
+  const csvCell = (x) => `"${String(x).replace(/"/g, '""')}"`;
+  const TR_MAKE = {
+    txt: () => ['txt', plain(false) + '\n'],
+    times: () => ['txt', plain(true) + '\n'],
+    srt: () => ['srt', srt()],
+    vtt: () => ['vtt', 'WEBVTT\n\n' + result.segs.map((x) => `${vttStamp(x.start)} --> ${vttStamp(Math.max(x.end, x.start + 0.5))}\n${x.text}\n`).join('\n')],
+    lrc: () => ['lrc', lrc()],
+    csv: () => ['csv', '\ufeff' + ['start_seconds,end_seconds,start,text', ...result.segs.map((x) => [x.start.toFixed(2), x.end.toFixed(2), stamp(x.start), csvCell(x.text)].join(','))].join('\n') + '\n'],
+    json: () => ['json', JSON.stringify({ language: result.lang, segments: result.segs.map((x) => ({ start: +x.start.toFixed(2), end: +x.end.toFixed(2), text: x.text })), text: plain(false) }, null, 2)],
+  };
+  const lrc = () => [`[ti:${fileBase.replace(/[-_]+/g, ' ')}]`, '[by:YT Tools transcript]', ...result.segs.map((x) => lrcStamp(x.start) + x.text)].join('\n') + '\n';
   const srt = () => result.segs.map((x, i) => `${i + 1}\n${stamp(x.start, true)} --> ${stamp(Math.max(x.end, x.start + 0.5), true)}\n${x.text}\n`).join('\n');
   const save = (name, body) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([body], { type: 'text/plain;charset=utf-8' })); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
-  out.addEventListener('change', (e) => { if (e.target.id === 'tr-times') paint(); });
   out.addEventListener('click', (e) => {
     if (e.target.closest('[data-tr-stop]')) { run++; out.innerHTML = '<p class="muted">Stopped.</p>'; return; }
     const b = e.target.closest('[data-tr]'); if (!b || !result) return;
-    const times = $('tr-times').checked;
-    if (b.dataset.tr === 'copy') copyText(plain(times), b);
-    if (b.dataset.tr === 'txt') save(fileBase + '.txt', plain(times));
-    if (b.dataset.tr === 'srt') save(fileBase + '.srt', srt());
+    const k = b.dataset.tr;
+    if (k === 'copy-times') copyText(plain(true), b);
+    if (k === 'copy-plain') copyText(plain(false), b);
+    if (k === 'dl') { const f = $('tr-fmt').value, [ext, body] = TR_MAKE[f](); save(`${fileBase}${f === 'times' ? '-with-times' : ''}.${ext}`, body); }
   });
   $('tr-pick').addEventListener('click', () => $('tr-file').click());
   $('tr-file').addEventListener('change', (e) => { go(e.target.files[0]); e.target.value = ''; });

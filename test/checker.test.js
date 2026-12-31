@@ -446,6 +446,8 @@ test('transcribe: sends audio, language and hint words to Whisper; friendly erro
   assert.match(got.model, /whisper/); assert.equal(got.input.language, 'en'); assert.equal(got.input.initial_prompt, 'Gear Lab');
   assert.equal(typeof got.input.audio, 'string'); assert.equal(atob(got.input.audio).length, 5000);
   assert.equal((await handle(new Request('https://x/api/transcribe'), env)).status, 405);
+  await handle(new Request('https://x/api/transcribe?mode=song', { method: 'POST', body }), env);
+  assert.equal(got.input.vad_filter, false); assert.match(got.input.initial_prompt, /^Song lyrics/);
   const quota = { AI: { run: async () => { throw new Error('4006: you have used up your daily free allocation of 10,000 neurons'); } } };
   const q = await handle(new Request('https://x/api/transcribe', { method: 'POST', body }), quota);
   assert.equal(q.status, 429); assert.equal((await q.json()).code, 'ai-quota');
