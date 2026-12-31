@@ -2511,7 +2511,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     const lines = lyricLines.map((text, li) => { const idx = L.map((x, i) => (x.li === li ? i : -1)).filter((i) => i >= 0); return { text, words: idx.map((i) => ({ w: L[i].w, t: timeOf(i) })), start: timeOf(idx[0]) }; });
     lines.forEach((l, i) => { const nx = lines[i + 1]; const lastW = l.words[l.words.length - 1].t; l.end = Math.max(l.start + 0.5, Math.min(nx ? nx.start - 0.05 : secs, lastW + 2)); });
     const matched = ok.length / Math.max(1, L.length);
-    result = { segs: [], lang, ly: { lines, shift: 0, matched, style: 'line' } };
+    result = { segs: [], lang, ly: { lines, shift: 0, matched, style: lyPick } };
     syncSegs();
     const q = matched >= 0.75 ? ['good', 'Great match'] : matched >= 0.45 ? ['fair', 'Good match, worth a quick check'] : ['poor', 'Hard to hear the lyrics clearly; check the times'];
     out.innerHTML = `<p class="tr-sum"><span class="pill ${q[0] === 'good' ? 'monetized' : q[0] === 'fair' ? 'likely' : 'unlikely'}">${q[1]}</span> <span class="muted">${Math.round(matched * 100)}% of your lyrics’ words were heard and placed exactly; the rest sit between them. Play it and fix anything that’s off.</span></p>
@@ -2522,7 +2522,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
       <ol class="ly-lines" id="ly-lines"></ol>
       <div class="tr-cols ly-copy"><div class="copyrow"><h3>Timed lyrics</h3><button type="button" class="copy" data-tr="copy-times">Copy</button></div><div class="copyrow"><h3>Plain lyrics</h3><button type="button" class="copy" data-tr="copy-plain">Copy</button></div></div>
       <div class="tr-dl"><label>Download as<select id="tr-fmt">${TR_FORMATS.map(([k, n]) => `<option value="${k}"${k === 'lrc' ? ' selected' : ''}>${n}</option>`).join('')}<option value="elrc">Lyrics with word timing, karaoke (.lrc)</option></select></label><button type="button" data-tr="dl">Download</button></div>`;
-    drawLyLines();
+    drawLyLines(); setLyStyle(lyPick);
   }
   // Apply the global shift and copy lyric lines into result.segs (what every export reads).
   function syncSegs() {
@@ -2558,7 +2558,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     const set = e.target.closest('[data-ly-set]'); if (set && a) { moveLine(+set.dataset.lySet, a.currentTime - result.ly.shift); return; }
     const nd = e.target.closest('[data-ly-nudge]'); if (nd) { const i = +nd.dataset.lyNudge; moveLine(i, Math.max(0, result.ly.lines[i].start + Number(nd.dataset.by))); return; }
     const st = e.target.closest('[data-ly-style]');
-    if (st) { result.ly.style = st.dataset.lyStyle; document.querySelectorAll('#ly-style [data-ly-style]').forEach((x) => x.classList.toggle('on', x === st)); $('ly-style-note').textContent = result.ly.style === 'word' ? 'Each word lights up as it’s sung; downloads are timed word by word (LRC becomes karaoke LRC).' : 'Each line lights up when it’s sung; downloads have one entry per line.'; syncSegs(); drawLyLines(); lyFollow(); return; }
+    if (st) { setLyStyle(st.dataset.lyStyle); return; }
     const sk = e.target.closest('[data-ly-seek]'); if (sk && a) { a.currentTime = Math.max(0, result.ly.lines[+sk.dataset.lySeek].start + result.ly.shift - 0.15); a.play(); }
   });
   function finish(segs, text, lang, partial) {
@@ -2613,11 +2613,21 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     if (k === 'copy-plain') copyText(plain(false), b);
     if (k === 'dl') { const f = $('tr-fmt').value, [ext, body] = TR_MAKE[f](); save(`${fileBase}${f === 'times' ? '-with-times' : f === 'elrc' ? '-karaoke' : ''}.${ext}`, body); }
   });
+  const LY_NOTES = { line: 'Each line lights up when it’s sung; downloads have one entry per line.', word: 'Each word lights up as it’s sung; downloads are timed word by word (LRC becomes karaoke LRC).' };
+  let lyPick = 'line';
+  $('ly-style-pre').addEventListener('click', (e) => { const b = e.target.closest('[data-ly-pre]'); if (!b) return; setLyStyle(b.dataset.lyPre); });
+  // one choice, mirrored in the setup row and the results row
+  function setLyStyle(v) {
+    lyPick = v;
+    document.querySelectorAll('[data-ly-pre],[data-ly-style]').forEach((x) => x.classList.toggle('on', (x.dataset.lyPre || x.dataset.lyStyle) === v));
+    $('ly-pre-note').textContent = LY_NOTES[v]; if ($('ly-style-note')) $('ly-style-note').textContent = LY_NOTES[v];
+    if (result?.ly) { result.ly.style = v; syncSegs(); drawLyLines(); lyFollow(); }
+  }
   $('tr-task').addEventListener('click', (e) => {
     const b = e.target.closest('[data-trtask]'); if (!b) return;
     document.querySelectorAll('#tr-task [data-trtask]').forEach((x) => x.classList.toggle('on', x === b));
     const ly = b.dataset.trtask === 'lyrics';
-    $('tr-lyrics-wrap').hidden = !ly; $('tr-mode').closest('label').hidden = ly; $('tr-translate').closest('label').hidden = ly; if (ly) $('tr-translate').checked = false;
+    $('tr-lyrics-wrap').hidden = !ly; $('ly-style-pre-wrap').hidden = !ly; $('tr-mode').closest('label').hidden = ly; $('tr-translate').closest('label').hidden = ly; if (ly) $('tr-translate').checked = false;
     $('tr-pick').textContent = ly ? 'Choose the song' : 'Choose a video or audio file';
   });
   $('tr-pick').addEventListener('click', () => $('tr-file').click());

@@ -898,3 +898,4 @@ html[data-badges=search] .cs-list .tbadge,html[data-badges=search] .oc .tbadge{d
 /* Transcript "What's in it" as two buttons; drop-down lists follow the light/dark theme everywhere */
 select option{background-color:light-dark(#ffffff,#1e1e24);color:light-dark(#1d1d1f,#f5f5f7)}
 select option:checked{background-color:var(--accent);color:#fff}
+.ly-style-pre{margin:0 0 12px}.ly-style[hidden]{display:none!important}
