@@ -2304,10 +2304,16 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     const out = []; let cur = [];
     const flush = () => { if (!cur.length) return; const text = cur.map((w) => w[0]).join('').replace(/\s+/g, ' ').trim(); if (text) out.push({ start: cur[0][1] + off, end: cur[cur.length - 1][2] + off, text }); cur = []; };
     words.forEach((w, i) => {
+      const listNo = /^\d+[.)]$/.test(w[0].trim()); // "1." "2)" start a new line rather than ending one
+      if (listNo) flush();
       const prev = cur[cur.length - 1];
-      if (prev && (w[1] - prev[2] > gapBreak || (cur.map((x) => x[0]).join('').trim().length + w[0].length > maxLen && /[,;:]$/.test(prev[0].trim()) === false && cur.length > 2) || w[2] - cur[0][1] > maxDur)) flush();
+      // words left before this sentence ends: don't strand one or two of them on a line of their own
+      let left = 0; for (let j = i; j < words.length; j++) { left++; const t = words[j][0].trim(); if (/[.!?…]["”’)]?$/.test(t) && !/^\d+[.)]$/.test(t)) break; if (j > i && /^\d+[.)]$/.test(t)) { left--; break; } }
+      const len = cur.map((x) => x[0]).join('').trim().length;
+      const tooLong = len + w[0].length > maxLen && !(left <= 2 && len + w[0].length <= maxLen + 18) && cur.length > 2;
+      if (prev && (w[1] - prev[2] > gapBreak || tooLong || w[2] - cur[0][1] > maxDur)) flush();
       cur.push(w);
-      if (/[.!?…]["”’)]?$/.test(w[0].trim()) || (songMode && /,$/.test(w[0].trim()) && cur.length > 3)) flush();
+      if (!listNo && /[.!?…]["”’)]?$/.test(w[0].trim()) || (songMode && /,$/.test(w[0].trim()) && cur.length > 3)) flush();
     });
     flush();
     return out;
