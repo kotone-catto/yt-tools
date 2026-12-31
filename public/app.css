@@ -877,3 +877,18 @@ html[data-badges=search] .cs-list .tbadge,html[data-badges=search] .oc .tbadge{d
 @media(max-width:820px){.tr-cols{grid-template-columns:1fr}}
 .tr-dl{display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-top:12px}.tr-dl label{display:grid;gap:4px;font-size:13px;font-weight:600;color:var(--mute);flex:1 1 280px}.tr-dl button{flex:none}
 .tr-tl{display:inline-flex!important;flex-direction:row!important;gap:8px;align-items:center;align-self:end;min-width:0!important;font-size:14px!important;color:var(--ink)!important;font-weight:500!important;min-height:48px}.tr-tl input{width:auto;min-height:0}
+/* lyrics sync */
+#tr-task{margin:0 0 12px}
+.tr-lyrics{display:grid;gap:6px;font-size:13px;font-weight:600;color:var(--mute);margin-bottom:12px}.tr-lyrics textarea{font-weight:400;color:var(--ink);font-size:15px;line-height:1.5}
+.ly-player{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;margin:10px 0 4px}.ly-player audio{width:100%}
+.ly-shift{display:flex;gap:8px;align-items:center;font-size:13px;font-weight:600;color:var(--mute)}.ly-shift input{width:140px;padding:0;min-height:0;border:0;background:none;accent-color:var(--accent)}.ly-shift b{min-width:62px;color:var(--ink);font-variant-numeric:tabular-nums}
+.ly-help{font-size:13px;margin:4px 0 8px}
+.ly-lines{list-style:none;margin:0;padding:8px;background:var(--card);border-radius:14px;max-height:60vh;overflow:auto;display:grid;gap:2px}
+.ly-lines li{display:grid;grid-template-columns:auto auto auto minmax(0,1fr);gap:6px;align-items:center;padding:4px 6px;border-radius:10px;transition:background .15s}
+.ly-lines li.now{background:var(--accent-soft)}.ly-lines li.now .ly-txt{font-weight:700;color:var(--accent)}
+.ly-t{min-height:30px;padding:0 8px;font-size:13px;font-variant-numeric:tabular-nums;background:transparent!important;color:var(--accent)!important;box-shadow:none!important;border-radius:8px;font-weight:700}
+.ly-n{min-height:28px;width:28px;padding:0!important;font-size:15px;background:transparent!important;color:var(--mute)!important;box-shadow:none!important}
+.ly-txt{cursor:pointer;overflow-wrap:anywhere;line-height:1.4}
+.ly-copy{margin-top:12px}.ly-copy .copyrow{margin:0}
+@media(max-width:600px){.ly-player{grid-template-columns:1fr}.ly-shift input{flex:1}}
+.tr-opts label[hidden]{display:none!important}

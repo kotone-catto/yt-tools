@@ -211,6 +211,8 @@
 
   <div class="card kit" id="kit-transcript" hidden>
     <div class="an-head"><h2>Transcript</h2><span class="muted">What’s said in a video, with times</span></div>
+    <div class="seg mini" id="tr-task" role="group" aria-label="What to do"><button type="button" data-trtask="transcribe" class="on">Transcribe</button><button type="button" data-trtask="lyrics">Sync lyrics to a song</button></div>
+    <label class="tr-lyrics" id="tr-lyrics-wrap" hidden>Your lyrics, one lyric line per line (blank lines are fine)<textarea id="tr-lyrics" rows="10" placeholder="Paste the song’s lyrics here, then choose the song below. Each line gets timed to the moment it’s sung."></textarea></label>
     <div class="tr-drop" id="tr-drop">
       <input id="tr-file" type="file" accept="video/*,audio/*,.mkv,.mov,.m4a,.mp3,.wav" hidden>
       <button type="button" id="tr-pick">Choose a video or audio file</button>

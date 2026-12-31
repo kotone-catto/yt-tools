@@ -2322,7 +2322,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
 // The browser decodes the file's sound, turns it into small 16 kHz mono pieces of about 30 seconds (cut at
 // quiet moments so words aren't split), and the site's server transcribes each piece with Whisper.
 {
-  let run = 0, result = null, fileBase = 'transcript';
+  let run = 0, result = null, fileBase = 'transcript', fileUrl = null;
   const out = $('tr-out');
   const stamp = (t, srt = false) => { t = Math.max(0, t); const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), x = Math.floor(t % 60), ms = Math.round((t % 1) * 1000);
     return srt ? `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')},${String(ms).padStart(3, '0')}` : (h ? `${h}:${String(m).padStart(2, '0')}` : m) + ':' + String(x).padStart(2, '0'); };
@@ -2347,7 +2347,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
   // Rebuild lines from word timings so each line starts exactly when it's said: break at the end of a sentence,
   // at a pause, or when a line gets long (subtitle length). Songs break on the singer's pauses and commas.
   function lines(words, off) {
-    const songMode = $('tr-mode').value === 'song', maxLen = songMode ? 48 : 42, maxDur = songMode ? 8 : 6, gapBreak = songMode ? 0.35 : 0.6;
+    const songMode = song(), maxLen = songMode ? 48 : 42, maxDur = songMode ? 8 : 6, gapBreak = songMode ? 0.35 : 0.6;
     const out = []; let cur = [];
     const flush = () => { if (!cur.length) return; const text = cur.map((w) => w[0]).join('').replace(/\s+/g, ' ').trim(); if (text) out.push({ start: cur[0][1] + off, end: cur[cur.length - 1][2] + off, text }); cur = []; };
     words.forEach((w, i) => {
@@ -2376,6 +2376,10 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
   }
   async function go(file) {
     if (!file) return;
+    const lyricLines = lyricsTask() ? $('tr-lyrics').value.split('\n').map((l) => l.trim()).filter(Boolean) : null;
+    if (lyricLines && !lyricLines.length) { out.innerHTML = '<p class="err">Paste the song’s lyrics first, one lyric line per line.</p>'; $('tr-lyrics').focus(); return; }
+    if (fileUrl) URL.revokeObjectURL(fileUrl); fileUrl = URL.createObjectURL(file);
+    const lyricWords = lyricLines ? lyricLines.join(' ').split(/\s+/) : null, heard = [];
     const me = ++run; result = null; fileBase = file.name.replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').slice(0, 60) || 'transcript';
     const status = (html) => { if (me === run) out.innerHTML = html; };
     status(`<p class="wait">Reading the sound from “${esc(file.name)}”…</p>`);
@@ -2398,9 +2402,10 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
       let r = null;
       for (let tries = 0; tries < 2 && !r; tries++) {
         try {
-          const words = $('tr-words').value.trim(), prev = text.length ? text[text.length - 1].slice(-220) : '';
+          // Songs with lyrics: show Whisper the stretch of lyrics it's most likely hearing next (where the alignment so far reached).
+          const words = $('tr-words').value.trim(), prev = lyricWords ? lyricWords.slice(Math.max(0, lyricPos(lyricWords, heard) - 3), lyricPos(lyricWords, heard) + 55).join(' ') : text.length ? text[text.length - 1].slice(-220) : '';
           const mixed = lsel === 'mixed', useLang = mixed ? '' : lsel || lang;
-          const qs = new URLSearchParams({ mode: $('tr-mode').value, ...(useLang ? { lang: useLang } : {}), ...($('tr-translate').checked ? { task: 'translate' } : {}), ...(words || prev ? { prompt: [words, prev].filter(Boolean).join('. ') } : {}) });
+          const qs = new URLSearchParams({ mode: song() ? 'song' : 'speech', ...(useLang ? { lang: useLang } : {}), ...($('tr-translate').checked ? { task: 'translate' } : {}), ...(words || prev ? { prompt: [words, prev].filter(Boolean).join('. ') } : {}) });
           const res = await fetch('/api/transcribe?' + qs, { method: 'POST', body: blob, headers: { 'content-type': 'audio/wav' } });
           const j = await res.json().catch(() => ({}));
           if (j.ok) r = j; else if (j.code === 'ai-quota' || j.code === 'visitor-limit' || tries) { status(`<p class="err">${esc(j.error || 'The transcription service didn’t answer.')}</p>${segs.length ? '<p class="muted">Here’s what was done before it stopped:</p>' : ''}`); if (segs.length) finish(segs, text, [...langs].join(','), true); return; }
@@ -2411,9 +2416,91 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
       if (r.segments.length) r.segments.forEach((x) => (x.words?.length ? lines(x.words, off) : [{ start: x.start + off, end: x.end + off, text: x.text.trim() }]).forEach((l) => segs.push(l)));
       else if (r.text.trim()) segs.push({ start: off, end: cp[k + 1] / rate, text: r.text.trim() });
       text.push(r.text.trim());
+      r.segments.forEach((x) => (x.words || []).forEach((w) => heard.push({ w: w[0].trim(), s: w[1] + off, e: w[2] + off })));
     }
+    if (lyricLines) return finishLyrics(lyricLines, heard, [...langs].join(','), secs);
     finish(segs, text, [...langs].join(','), false);
   }
+  // ---- lyrics sync: match the user's lyrics, word by word, to the words Whisper heard (with their times) ----
+  const norm = (w) => fold(w).replace(/[^\p{L}\p{N}']+/gu, '').replace(/'/g, '');
+  const lev = (a, b) => { if (Math.abs(a.length - b.length) > 2) return 9; const d = Array.from({ length: b.length + 1 }, (_, j) => j); for (let i = 1; i <= a.length; i++) { let p = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, p + (a[i - 1] === b[j - 1] ? 0 : 1)); p = t; } } return d[b.length]; };
+  const sim = (a, b) => (!a || !b ? -1 : a === b ? 2 : (a.length > 3 && b.length > 3 && (a.startsWith(b) || b.startsWith(a) || lev(a, b) <= 1)) || (a.length > 5 && lev(a, b) <= 2) ? 1 : -1);
+  // Global alignment (Needleman–Wunsch): returns, for each lyric word, the index of the heard word it matches (or -1).
+  function align(L, R) {
+    const n = L.length, m = R.length, W = m + 1, S = new Float32Array((n + 1) * W), D = new Uint8Array((n + 1) * W), gap = -0.4;
+    for (let i = 1; i <= n; i++) { S[i * W] = i * gap; D[i * W] = 2; } for (let j = 1; j <= m; j++) { S[j] = j * gap; D[j] = 3; }
+    for (let i = 1; i <= n; i++) for (let j = 1; j <= m; j++) {
+      const d = S[(i - 1) * W + j - 1] + sim(L[i - 1], R[j - 1]), u = S[(i - 1) * W + j] + gap, l = S[i * W + j - 1] + gap;
+      if (d >= u && d >= l) { S[i * W + j] = d; D[i * W + j] = 1; } else if (u >= l) { S[i * W + j] = u; D[i * W + j] = 2; } else { S[i * W + j] = l; D[i * W + j] = 3; }
+    }
+    const match = new Int32Array(n).fill(-1); let i = n, j = m;
+    while (i > 0 && j > 0) { const dir = D[i * W + j]; if (dir === 1) { if (sim(L[i - 1], R[j - 1]) > 0) match[i - 1] = j - 1; i--; j--; } else if (dir === 2) i--; else j--; }
+    return match;
+  }
+  // How far into the lyrics the song has got so far (for the next piece's prompt).
+  function lyricPos(lyricWords, heard) {
+    if (!heard.length) return 0;
+    const m = align(lyricWords.map(norm), heard.map((x) => norm(x.w)));
+    let last = -1; m.forEach((j, i) => { if (j >= 0) last = i; }); return last + 1;
+  }
+  function finishLyrics(lyricLines, heard, lang, secs) {
+    const L = []; lyricLines.forEach((line, li) => line.split(/\s+/).filter(Boolean).forEach((w) => L.push({ w, li })));
+    const match = align(L.map((x) => norm(x.w)), heard.map((x) => norm(x.w)));
+    const anchors = []; match.forEach((j, i) => { if (j >= 0) anchors.push([i, heard[j].s]); });
+    // keep anchors in time order (drop any that would make time run backwards)
+    const ok = []; anchors.forEach((a) => { if (!ok.length || a[1] >= ok[ok.length - 1][1]) ok.push(a); });
+    const timeOf = (i) => {
+      if (!ok.length) return (i / Math.max(1, L.length)) * secs;
+      let lo = null, hi = null; for (const a of ok) { if (a[0] <= i) lo = a; if (a[0] >= i) { hi = a; break; } }
+      if (lo && lo[0] === i) return lo[1];
+      if (lo && hi) return lo[1] + ((hi[1] - lo[1]) * (i - lo[0])) / (hi[0] - lo[0]);
+      if (hi) return Math.max(0, hi[1] - (hi[0] - i) * 0.4);
+      return Math.min(secs, lo[1] + (i - lo[0]) * 0.4);
+    };
+    const lines = lyricLines.map((text, li) => { const idx = L.map((x, i) => (x.li === li ? i : -1)).filter((i) => i >= 0); return { text, words: idx.map((i) => ({ w: L[i].w, t: timeOf(i) })), start: timeOf(idx[0]) }; });
+    lines.forEach((l, i) => { const nx = lines[i + 1]; const lastW = l.words[l.words.length - 1].t; l.end = Math.max(l.start + 0.5, Math.min(nx ? nx.start - 0.05 : secs, lastW + 2)); });
+    const matched = ok.length / Math.max(1, L.length);
+    result = { segs: [], lang, ly: { lines, shift: 0, matched } };
+    syncSegs();
+    const q = matched >= 0.75 ? ['good', 'Great match'] : matched >= 0.45 ? ['fair', 'Good match, worth a quick check'] : ['poor', 'Hard to hear the lyrics clearly; check the times'];
+    out.innerHTML = `<p class="tr-sum"><span class="pill ${q[0] === 'good' ? 'monetized' : q[0] === 'fair' ? 'likely' : 'unlikely'}">${q[1]}</span> <span class="muted">${Math.round(matched * 100)}% of your lyrics’ words were heard and placed exactly; the rest sit between them. Play it and fix anything that’s off.</span></p>
+      <div class="ly-player"><audio id="ly-audio" controls preload="auto" src="${fileUrl}"></audio>
+        <label class="ly-shift">Move all lines <input type="range" id="ly-shift" min="-2" max="2" step="0.05" value="0"><b id="ly-shift-v">0.00 s</b></label></div>
+      <p class="muted ly-help">Click a line to jump there. While it plays, click a line’s time to set it to “now”, or use − / + to nudge it by a tenth of a second.</p>
+      <ol class="ly-lines" id="ly-lines"></ol>
+      <div class="tr-cols ly-copy"><div class="copyrow"><h3>Timed lyrics</h3><button type="button" class="copy" data-tr="copy-times">Copy</button></div><div class="copyrow"><h3>Plain lyrics</h3><button type="button" class="copy" data-tr="copy-plain">Copy</button></div></div>
+      <div class="tr-dl"><label>Download as<select id="tr-fmt">${TR_FORMATS.map(([k, n]) => `<option value="${k}"${k === 'lrc' ? ' selected' : ''}>${n}</option>`).join('')}<option value="elrc">Lyrics with word timing, karaoke (.lrc)</option></select></label><button type="button" data-tr="dl">Download</button></div>`;
+    drawLyLines();
+  }
+  // Apply the global shift and copy lyric lines into result.segs (what every export reads).
+  function syncSegs() { const ly = result.ly; result.segs = ly.lines.map((l) => ({ start: Math.max(0, l.start + ly.shift), end: Math.max(0, l.end + ly.shift), text: l.text })); }
+  function drawLyLines() {
+    const box = $('ly-lines'); if (!box) return;
+    box.innerHTML = result.ly.lines.map((l, i) => `<li data-ly="${i}"><button type="button" class="ly-t" data-ly-set="${i}" title="Set to the song’s current time">${lrcStamp(l.start + result.ly.shift).slice(1, -1)}</button>
+      <button type="button" class="ly-n" data-ly-nudge="${i}" data-by="-0.1" aria-label="Earlier">−</button><button type="button" class="ly-n" data-ly-nudge="${i}" data-by="0.1" aria-label="Later">+</button>
+      <span class="ly-txt" data-ly-seek="${i}">${esc(l.text)}</span></li>`).join('');
+  }
+  // keep each line's end just before the next line starts after an edit
+  function fixEnds() { const ls = result.ly.lines; ls.forEach((l, i) => { const nx = ls[i + 1]; if (nx && l.end > nx.start - 0.05) l.end = Math.max(l.start + 0.3, nx.start - 0.05); if (l.end < l.start + 0.3) l.end = l.start + 0.3; }); }
+  function moveLine(i, t) { const l = result.ly.lines[i], d = t - l.start; l.start = t; l.end += d; l.words.forEach((w) => { w.t += d; }); fixEnds(); syncSegs(); drawLyLines(); }
+  let lyRaf = 0;
+  function lyFollow() {
+    const a = $('ly-audio'); if (!a || !result?.ly) return;
+    const t = a.currentTime - result.ly.shift; let cur = -1;
+    result.ly.lines.forEach((l, i) => { if (t >= l.start - 0.02) cur = i; });
+    document.querySelectorAll('#ly-lines li').forEach((li, i) => li.classList.toggle('now', i === cur));
+    if (!a.paused) lyRaf = requestAnimationFrame(lyFollow);
+  }
+  out.addEventListener('play', (e) => { if (e.target.id === 'ly-audio') { cancelAnimationFrame(lyRaf); lyFollow(); } }, true);
+  out.addEventListener('seeked', (e) => { if (e.target.id === 'ly-audio') lyFollow(); }, true);
+  out.addEventListener('input', (e) => { if (e.target.id === 'ly-shift' && result?.ly) { result.ly.shift = Number(e.target.value); $('ly-shift-v').textContent = (result.ly.shift >= 0 ? '+' : '') + result.ly.shift.toFixed(2) + ' s'; syncSegs(); drawLyLines(); lyFollow(); } });
+  out.addEventListener('click', (e) => {
+    if (!result?.ly) return;
+    const a = $('ly-audio');
+    const set = e.target.closest('[data-ly-set]'); if (set && a) { moveLine(+set.dataset.lySet, a.currentTime - result.ly.shift); return; }
+    const nd = e.target.closest('[data-ly-nudge]'); if (nd) { const i = +nd.dataset.lyNudge; moveLine(i, Math.max(0, result.ly.lines[i].start + Number(nd.dataset.by))); return; }
+    const sk = e.target.closest('[data-ly-seek]'); if (sk && a) { a.currentTime = Math.max(0, result.ly.lines[+sk.dataset.lySeek].start + result.ly.shift - 0.15); a.play(); }
+  });
   function finish(segs, text, lang, partial) {
     result = { segs: segs.filter((x) => x.text), lang };
     const words = result.segs.reduce((t, x) => t + x.text.split(/\s+/).filter(Boolean).length, 0);
@@ -2432,7 +2519,8 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     box.innerHTML = result.segs.length ? result.segs.map((x) => `<p><span class="tr-t">${stamp(x.start)}</span>${esc(x.text)}</p>`).join('') : none;
     $('tr-plain').innerHTML = result.segs.length ? (song() ? result.segs.map((x) => `<p>${esc(x.text)}</p>`).join('') : `<p>${esc(plain(false))}</p>`) : none;
   }
-  const song = () => $('tr-mode').value === 'song';
+  const lyricsTask = () => document.querySelector('#tr-task .on')?.dataset.trtask === 'lyrics';
+  const song = () => lyricsTask() || $('tr-mode').value === 'song';
   const plain = (times) => result.segs.map((x) => (times ? `[${stamp(x.start)}] ` : '') + x.text).join(times || song() ? '\n' : ' ');
   // LRC: [mm:ss.xx] per line, the format music players and lyric videos use.
   const lrcStamp = (t) => { t = Math.max(0, t); const m = Math.floor(t / 60), x = (t % 60).toFixed(2).padStart(5, '0'); return `[${String(m).padStart(2, '0')}:${x}]`; };
@@ -2445,6 +2533,8 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     srt: () => ['srt', srt()],
     vtt: () => ['vtt', 'WEBVTT\n\n' + result.segs.map((x) => `${vttStamp(x.start)} --> ${vttStamp(Math.max(x.end, x.start + 0.5))}\n${x.text}\n`).join('\n')],
     lrc: () => ['lrc', lrc()],
+    // Enhanced LRC: each line, then each word with its own time, for karaoke-style lyric videos.
+    elrc: () => ['lrc', [`[ti:${fileBase.replace(/[-_]+/g, ' ')}]`, '[by:YT Tools lyrics sync]', ...(result.ly ? result.ly.lines.map((l) => lrcStamp(l.start + result.ly.shift) + l.words.map((w) => `<${lrcStamp(w.t + result.ly.shift).slice(1, -1)}>${w.w}`).join(' ')) : result.segs.map((x) => lrcStamp(x.start) + x.text))].join('\n') + '\n'],
     csv: () => ['csv', '\ufeff' + ['start_seconds,end_seconds,start,text', ...result.segs.map((x) => [x.start.toFixed(2), x.end.toFixed(2), stamp(x.start), csvCell(x.text)].join(','))].join('\n') + '\n'],
     json: () => ['json', JSON.stringify({ language: result.lang, segments: result.segs.map((x) => ({ start: +x.start.toFixed(2), end: +x.end.toFixed(2), text: x.text })), text: plain(false) }, null, 2)],
   };
@@ -2457,7 +2547,14 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     const k = b.dataset.tr;
     if (k === 'copy-times') copyText(plain(true), b);
     if (k === 'copy-plain') copyText(plain(false), b);
-    if (k === 'dl') { const f = $('tr-fmt').value, [ext, body] = TR_MAKE[f](); save(`${fileBase}${f === 'times' ? '-with-times' : ''}.${ext}`, body); }
+    if (k === 'dl') { const f = $('tr-fmt').value, [ext, body] = TR_MAKE[f](); save(`${fileBase}${f === 'times' ? '-with-times' : f === 'elrc' ? '-karaoke' : ''}.${ext}`, body); }
+  });
+  $('tr-task').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-trtask]'); if (!b) return;
+    document.querySelectorAll('#tr-task [data-trtask]').forEach((x) => x.classList.toggle('on', x === b));
+    const ly = b.dataset.trtask === 'lyrics';
+    $('tr-lyrics-wrap').hidden = !ly; $('tr-mode').closest('label').hidden = ly; $('tr-translate').closest('label').hidden = ly; if (ly) $('tr-translate').checked = false;
+    $('tr-pick').textContent = ly ? 'Choose the song' : 'Choose a video or audio file';
   });
   $('tr-pick').addEventListener('click', () => $('tr-file').click());
   $('tr-file').addEventListener('change', (e) => { go(e.target.files[0]); e.target.value = ''; });
