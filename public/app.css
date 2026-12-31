@@ -862,3 +862,13 @@ html[data-badges=search] .cs-list .tbadge,html[data-badges=search] .oc .tbadge{d
 @media(max-width:560px){.fg-ctl button{flex:1 1 calc(33% - 6px);padding:0 6px;font-size:13.5px}#fg-play{flex-basis:100%;order:-1}}
 .fg-drop[hidden],#fg-shots-card[hidden]{display:none!important}
 .fg-cap{display:grid;gap:2px;justify-content:start}
+/* transcript */
+.tr-drop{display:grid;place-items:center;gap:6px;padding:30px 16px;text-align:center;border:2px dashed light-dark(rgba(0,0,0,.14),rgba(255,255,255,.18));border-radius:20px;margin:6px 0 12px}
+.tr-drop.over{border-color:var(--accent);background:var(--accent-soft)}
+.tr-opts{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}.tr-opts label{display:grid;gap:4px;font-size:13px;font-weight:600;color:var(--mute);min-width:220px}
+.tr-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 8px}
+.tr-times{display:inline-flex;gap:6px;align-items:center;font-size:14px}.tr-times input{width:auto;min-height:0}
+.tr-text{max-height:60vh;overflow:auto;background:var(--card);border-radius:14px;padding:12px 14px;line-height:1.55}
+.tr-text p{margin:0 0 8px;overflow-wrap:anywhere}.tr-t{display:inline-block;min-width:3.4em;color:var(--accent);font-weight:600;font-variant-numeric:tabular-nums;margin-right:8px}
+.tr-acts{margin-top:10px}.tr-note{margin-top:12px;font-size:13px}
+.tr-opts .tr-words{flex:1 1 320px}

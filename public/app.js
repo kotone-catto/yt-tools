@@ -1530,7 +1530,7 @@ $('top-out').addEventListener('click', (e) => {
 $('kit-tabs').addEventListener('click', (e) => {
   const b = e.target.closest('[data-kit]'); if (!b) return;
   document.querySelectorAll('#kit-tabs [data-kit]').forEach((x) => x.classList.toggle('on', x === b));
-  for (const k of ['seo', 'chapters', 'ypp']) $('kit-' + k).hidden = k !== b.dataset.kit;
+  for (const k of ['seo', 'chapters', 'transcript', 'ypp']) $('kit-' + k).hidden = k !== b.dataset.kit;
 });
 const check = (ok, text, tip) => ({ ok, text, tip });
 // Title, description and tag checks, based on YouTube's own guidance and common SEO practice.
@@ -2265,6 +2265,103 @@ const liquid = (() => {
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); const dir = e.key === 'ArrowLeft' ? -1 : 1; e.shiftKey ? go(vid.currentTime + 5 * dir) : frame(dir); }
     else if (e.key === 's' || e.key === 'S') { e.preventDefault(); snap(); }
   });
+}
+// ---------- transcript: what's said in a video ----------
+// The browser decodes the file's sound, turns it into small 16 kHz mono pieces of about 30 seconds (cut at
+// quiet moments so words aren't split), and the site's server transcribes each piece with Whisper.
+{
+  let run = 0, result = null, fileBase = 'transcript';
+  const out = $('tr-out');
+  const stamp = (t, srt = false) => { t = Math.max(0, t); const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), x = Math.floor(t % 60), ms = Math.round((t % 1) * 1000);
+    return srt ? `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')},${String(ms).padStart(3, '0')}` : (h ? `${h}:${String(m).padStart(2, '0')}` : m) + ':' + String(x).padStart(2, '0'); };
+  function wav(samples, rate) { // 16-bit PCM WAV
+    const b = new ArrayBuffer(44 + samples.length * 2), v = new DataView(b), w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+    w(0, 'RIFF'); v.setUint32(4, 36 + samples.length * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, samples.length * 2, true);
+    for (let i = 0; i < samples.length; i++) { const x = Math.max(-1, Math.min(1, samples[i])); v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true); }
+    return new Blob([b], { type: 'audio/wav' });
+  }
+  // Cut points about every 30 s, moved to the quietest half-second between 22 and 30 s.
+  function cuts(data, rate) {
+    const out = [0], win = rate / 2;
+    let start = 0;
+    while (data.length - start > rate * 30) {
+      let best = start + rate * 30, bestE = Infinity;
+      for (let p = start + rate * 22; p + win < start + rate * 30; p += win / 2) { let e = 0; for (let i = p; i < p + win; i += 8) e += data[i] * data[i]; if (e < bestE) { bestE = e; best = p + win / 2; } }
+      start = Math.round(best); out.push(start);
+    }
+    out.push(data.length); return out;
+  }
+  async function go(file) {
+    if (!file) return;
+    const me = ++run; result = null; fileBase = file.name.replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').slice(0, 60) || 'transcript';
+    const status = (html) => { if (me === run) out.innerHTML = html; };
+    status(`<p class="wait">Reading the sound from “${esc(file.name)}”…</p>`);
+    let data, rate = 16000;
+    try {
+      const ac = new (window.AudioContext || window.webkitAudioContext)();
+      const audio = await ac.decodeAudioData(await file.arrayBuffer()); ac.close?.();
+      const off = new OfflineAudioContext(1, Math.ceil(audio.duration * rate), rate);
+      const src = off.createBufferSource(); src.buffer = audio; src.connect(off.destination); src.start();
+      data = (await off.startRendering()).getChannelData(0);
+    } catch { status('<p class="err">Couldn’t read any sound from that file. Try an MP4, MOV, WebM, MP3, M4A or WAV file.</p>'); return; }
+    const secs = data.length / rate, mins = secs / 60;
+    if (mins > 120) { status('<p class="err">That’s over 2 hours of audio, more than the daily free allowance. Try a shorter file.</p>'); return; }
+    const cp = cuts(data, rate), pieces = cp.length - 1, segs = []; let text = [], lang = null;
+    const lsel = $('tr-lang').value;
+    for (let k = 0; k < pieces; k++) {
+      if (me !== run) return;
+      status(`<p class="muted">Transcribing ${stamp(secs)} of audio… piece ${k + 1} of ${pieces}</p><div class="gbar"><i style="width:${(k / pieces) * 100}%"></i></div><button type="button" class="ghost" data-tr-stop>Stop</button>`);
+      const blob = wav(data.subarray(cp[k], cp[k + 1]), rate), off = cp[k] / rate;
+      let r = null;
+      for (let tries = 0; tries < 2 && !r; tries++) {
+        try {
+          const words = $('tr-words').value.trim(), prev = text.length ? text[text.length - 1].slice(-220) : '';
+          const qs = new URLSearchParams({ ...(lsel || lang ? { lang: lsel || lang } : {}), ...(words || prev ? { prompt: [words, prev].filter(Boolean).join('. ') } : {}) });
+          const res = await fetch('/api/transcribe?' + qs, { method: 'POST', body: blob, headers: { 'content-type': 'audio/wav' } });
+          const j = await res.json().catch(() => ({}));
+          if (j.ok) r = j; else if (j.code === 'ai-quota' || tries) { status(`<p class="err">${esc(j.error || 'The transcription service didn’t answer.')}</p>${segs.length ? '<p class="muted">Here’s what was done before it stopped:</p>' : ''}`); if (segs.length) finish(segs, text, lang, true); return; }
+        } catch { if (tries) { status('<p class="err">Couldn’t reach the site. Check your connection and try again.</p>'); return; } }
+      }
+      lang = lang || r.language; // keep the first piece's language for the rest, so it stays consistent
+      if (r.segments.length) r.segments.forEach((x) => segs.push({ start: x.start + off, end: x.end + off, text: x.text.trim() })); else if (r.text.trim()) segs.push({ start: off, end: cp[k + 1] / rate, text: r.text.trim() });
+      text.push(r.text.trim());
+    }
+    finish(segs, text, lang, false);
+  }
+  function finish(segs, text, lang, partial) {
+    result = { segs: segs.filter((x) => x.text), lang };
+    const words = result.segs.reduce((t, x) => t + x.text.split(/\s+/).filter(Boolean).length, 0);
+    const head = $('tr-out').querySelector('.err')?.outerHTML || '';
+    out.innerHTML = `${partial ? head : ''}<div class="tr-head"><span class="muted">${words.toLocaleString()} words${lang ? ` · ${esc(new Intl.DisplayNames([navigator.language || 'en'], { type: 'language' }).of(lang) || lang)}` : ''}</span>
+      <label class="tr-times"><input type="checkbox" id="tr-times" checked> Show times</label></div>
+      <div class="tr-text" id="tr-text"></div>
+      <div class="acts tr-acts"><button type="button" class="copy" data-tr="copy">Copy text</button><button type="button" class="copy" data-tr="txt">Download .txt</button><button type="button" class="copy" data-tr="srt">Download .srt subtitles</button></div>`;
+    paint();
+  }
+  function paint() {
+    const box = $('tr-text'); if (!box || !result) return;
+    const times = $('tr-times').checked;
+    box.innerHTML = result.segs.length ? result.segs.map((x) => `<p>${times ? `<span class="tr-t">${stamp(x.start)}</span>` : ''}${esc(x.text)}</p>`).join('') : '<p class="muted">No speech found in this file.</p>';
+  }
+  const plain = (times) => result.segs.map((x) => (times ? `[${stamp(x.start)}] ` : '') + x.text).join(times ? '\n' : ' ');
+  const srt = () => result.segs.map((x, i) => `${i + 1}\n${stamp(x.start, true)} --> ${stamp(Math.max(x.end, x.start + 0.5), true)}\n${x.text}\n`).join('\n');
+  const save = (name, body) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([body], { type: 'text/plain;charset=utf-8' })); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
+  out.addEventListener('change', (e) => { if (e.target.id === 'tr-times') paint(); });
+  out.addEventListener('click', (e) => {
+    if (e.target.closest('[data-tr-stop]')) { run++; out.innerHTML = '<p class="muted">Stopped.</p>'; return; }
+    const b = e.target.closest('[data-tr]'); if (!b || !result) return;
+    const times = $('tr-times').checked;
+    if (b.dataset.tr === 'copy') copyText(plain(times), b);
+    if (b.dataset.tr === 'txt') save(fileBase + '.txt', plain(times));
+    if (b.dataset.tr === 'srt') save(fileBase + '.srt', srt());
+  });
+  $('tr-pick').addEventListener('click', () => $('tr-file').click());
+  $('tr-file').addEventListener('change', (e) => { go(e.target.files[0]); e.target.value = ''; });
+  const card = $('kit-transcript');
+  card.addEventListener('dragover', (e) => { e.preventDefault(); $('tr-drop').classList.add('over'); });
+  card.addEventListener('dragleave', (e) => { if (!card.contains(e.relatedTarget)) $('tr-drop').classList.remove('over'); });
+  card.addEventListener('drop', (e) => { e.preventDefault(); $('tr-drop').classList.remove('over'); go(e.dataTransfer.files[0]); });
 }
 fetch('/api/config').then((r) => r.json()).then((c) => {
   if (!c.ok) return;

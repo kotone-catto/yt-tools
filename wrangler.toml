@@ -15,6 +15,10 @@ run_worker_first = ["/api/*"]
 binding = "HISTORY"
 id = "5e2253f39fa346fda3c2ab097c7389a5"
 
+# Speech-to-text for the Transcript tool (Workers AI, free daily allowance; on the free plan it stops, never charges)
+[ai]
+binding = "AI"
+
 # Take the daily growth snapshot once a day
 [triggers]
 crons = ["23 7 * * *"]

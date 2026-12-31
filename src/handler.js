@@ -93,6 +93,32 @@ async function imageRelay(u, dl = null) {
   return new Response(r.body, { headers });
 }
 
+// Transcript tool: one short piece of audio (16 kHz mono WAV, cut up in the browser) in, timed text out.
+// Uses Cloudflare Workers AI's Whisper. Pieces are capped at about 70 seconds, so each request stays small.
+const WHISPER = '@cf/openai/whisper-large-v3-turbo';
+async function transcribe(request, env) {
+  if (request.method !== 'POST') return json({ ok: false, error: 'Send the audio with POST.' }, 405);
+  if (!env.AI) return json({ ok: false, error: 'Transcription isn’t set up on this site yet.' }, 500);
+  const len = Number(request.headers.get('content-length') || 0);
+  if (len > 3_000_000) return json({ ok: false, error: 'That piece of audio is too long. Try again.' }, 413);
+  const body = await request.arrayBuffer();
+  if (body.byteLength < 1000 || body.byteLength > 3_000_000) return json({ ok: false, error: 'That piece of audio is empty or too long.' }, 400);
+  const u = new URL(request.url), lang = (u.searchParams.get('lang') || '').toLowerCase();
+  // Context for accuracy: names/words to get right, plus the end of the previous piece (Whisper's initial_prompt).
+  const prompt = (u.searchParams.get('prompt') || '').replace(/\s+/g, ' ').trim().slice(0, 400);
+  // base64 the WAV in slices (large strings in one go are slow)
+  const bytes = new Uint8Array(body); let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  try {
+    const r = await env.AI.run(WHISPER, { audio: btoa(bin), vad_filter: true, condition_on_previous_text: false, beam_size: 5, ...(prompt ? { initial_prompt: prompt } : {}), ...(/^[a-z]{2}$/.test(lang) ? { language: lang } : {}) });
+    return json({ ok: true, language: r.transcription_info?.language || null, text: r.text || '', segments: (r.segments || []).map((x) => ({ start: x.start, end: x.end, text: x.text })) });
+  } catch (e) {
+    const m = String(e?.message || e);
+    if (/4006|neurons|daily free allocation|quota|limit/i.test(m)) return json({ ok: false, code: 'ai-quota', error: 'Today’s free transcription allowance is used up. It resets at midnight UTC.' }, 429);
+    return json({ ok: false, error: 'The transcription service didn’t answer properly. Try again in a minute.' }, 502);
+  }
+}
+
 export async function handle(request, env = {}, ctx = null) {
   const url = new URL(request.url);
   // Site name and credit line, editable in Cloudflare → Settings → Variables (SITE_NAME, CREDIT).
@@ -100,6 +126,7 @@ export async function handle(request, env = {}, ctx = null) {
     // TIME_BADGES: 'all' (default) puts the video-length badge on every thumbnail; 'search' keeps it only in channel search (and Outliers).
     return json({ ok: true, name: env.SITE_NAME || 'YT Tools', credit: env.CREDIT ?? 'Made with love by catto', timeBadges: env.TIME_BADGES === 'search' ? 'search' : 'all' });
   }
+  if (url.pathname === '/api/transcribe') return transcribe(request, env);
   const route = ROUTES[url.pathname];
   if (!route) return null; // not an API call: static files are served elsewhere
   const raw = url.searchParams.get('url');

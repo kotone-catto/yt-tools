@@ -174,6 +174,7 @@
   <div class="seg kit-tabs" role="group" aria-label="Upload kit tools" id="kit-tabs">
     <button type="button" data-kit="seo" class="on">SEO check</button>
     <button type="button" data-kit="chapters">Chapters</button>
+    <button type="button" data-kit="transcript">Transcript</button>
     <button type="button" data-kit="ypp">Monetization<span class="ph-hide"> progress</span></button>
   </div>
 
@@ -206,6 +207,18 @@
       </div>
       <div id="ch-out" aria-live="polite"></div>
     </div>
+  </div>
+
+  <div class="card kit" id="kit-transcript" hidden>
+    <div class="an-head"><h2>Transcript</h2><span class="muted">What’s said in a video, with times</span></div>
+    <div class="tr-drop" id="tr-drop">
+      <input id="tr-file" type="file" accept="video/*,audio/*,.mkv,.mov,.m4a,.mp3,.wav" hidden>
+      <button type="button" id="tr-pick">Choose a video or audio file</button>
+      <p class="muted">or drop it here · TikToks, Shorts, long videos, podcasts</p>
+    </div>
+    <div class="tr-opts"><label class="tr-words">Names and words to get right (optional)<input id="tr-words" type="text" maxlength="200" placeholder="e.g. your channel name, guests, products, slang"></label><label>Language<select id="tr-lang"><option value="">Detect it for me</option><option value="en">English</option><option value="es">Spanish</option><option value="pt">Portuguese</option><option value="fr">French</option><option value="de">German</option><option value="it">Italian</option><option value="hi">Hindi</option><option value="bn">Bengali</option><option value="ur">Urdu</option><option value="ar">Arabic</option><option value="id">Indonesian</option><option value="tr">Turkish</option><option value="ru">Russian</option><option value="ja">Japanese</option><option value="ko">Korean</option><option value="zh">Chinese</option></select></label></div>
+    <div id="tr-out" aria-live="polite"></div>
+    <p class="muted tr-note">The sound is pulled out of your file in your browser, shrunk, and transcribed on this site’s server by Whisper (Cloudflare Workers AI). Nothing is installed on your device and nothing is kept on the server. The site has a free daily allowance of about 3 hours of audio, shared by everyone using it; it resets at midnight UTC.</p>
   </div>
 
   <div class="card kit" id="kit-ypp" hidden>

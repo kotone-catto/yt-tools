@@ -434,3 +434,19 @@ test('channel uploads: pages through up to 500 uploads with exact Shorts', async
   assert.equal(r.videos.filter((v) => v.isShort).length, Math.ceil(N / 3));
   assert.ok(units <= 12, 'units ' + units);
 });
+
+test('transcribe: sends audio, language and hint words to Whisper; friendly errors', async () => {
+  const { handle } = await import('../src/handler.js');
+  let got = null;
+  const env = { AI: { run: async (model, input) => { got = { model, input }; return { text: ' Hello there.', transcription_info: { language: 'en' }, segments: [{ start: 0, end: 1.2, text: ' Hello there.' }] }; } } };
+  const body = new Uint8Array(5000).fill(7);
+  const r = await handle(new Request('https://x/api/transcribe?lang=en&prompt=Gear%20Lab', { method: 'POST', body }), env);
+  const j = await r.json();
+  assert.equal(j.ok, true); assert.equal(j.segments[0].text, ' Hello there.'); assert.equal(j.language, 'en');
+  assert.match(got.model, /whisper/); assert.equal(got.input.language, 'en'); assert.equal(got.input.initial_prompt, 'Gear Lab');
+  assert.equal(typeof got.input.audio, 'string'); assert.equal(atob(got.input.audio).length, 5000);
+  assert.equal((await handle(new Request('https://x/api/transcribe'), env)).status, 405);
+  const quota = { AI: { run: async () => { throw new Error('4006: you have used up your daily free allocation of 10,000 neurons'); } } };
+  const q = await handle(new Request('https://x/api/transcribe', { method: 'POST', body }), quota);
+  assert.equal(q.status, 429); assert.equal((await q.json()).code, 'ai-quota');
+});
