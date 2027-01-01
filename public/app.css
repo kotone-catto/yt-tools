@@ -908,3 +908,4 @@ select option:checked{background-color:var(--accent);color:#fff}
 .ly-xy{display:flex;gap:10px}.ly-xy[hidden]{display:none}.ly-xy input[type=range]{width:110px;padding:0;min-height:0;border:0;background:none;accent-color:var(--accent)}
 .ly-lines li:has(.ly-lc){grid-template-columns:auto auto auto auto minmax(0,1fr)}.ly-lc{width:26px;height:24px;min-height:0;padding:1px;border-radius:6px;cursor:pointer}
 .ly-ruby{display:block;font-size:12px}.ly-warn{color:#b26b00}:root[data-theme=dark] .ly-warn{color:#ffb547}@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .ly-warn{color:#ffb547}}
+.tr-opts label.tr-words[hidden]{display:none!important}

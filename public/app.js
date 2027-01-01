@@ -2323,6 +2323,10 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
 // quiet moments so words aren't split), and the site's server transcribes each piece with Whisper.
 {
   let run = 0, result = null, fileBase = 'transcript', fileUrl = null, lastDetected = null;
+  // Sync lyrics: optional song title and artist, for LRC headers, file names and the transcriber's hint
+  const songInfo = () => ({ title: $('tr-title').value.trim(), artist: $('tr-artist').value.trim() });
+  const lrcHead = () => { const { title, artist } = result?.ly ? songInfo() : {}; return [`[ti:${title || fileBase.replace(/[-_]+/g, ' ')}]`, ...(artist ? [`[ar:${artist}]`] : []), '[by:YT Tools lyrics sync]']; };
+  const dlBase = () => { if (!result?.ly) return fileBase; const { title, artist } = songInfo(), n = [artist, title].filter(Boolean).join(' - '); return n ? n.replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 80) : fileBase; };
   const out = $('tr-out');
   const stamp = (t, srt = false) => { t = Math.max(0, t); const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), x = Math.floor(t % 60), ms = Math.round((t % 1) * 1000);
     return srt ? `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')},${String(ms).padStart(3, '0')}` : (h ? `${h}:${String(m).padStart(2, '0')}` : m) + ':' + String(x).padStart(2, '0'); };
@@ -2455,7 +2459,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
         try {
           // Songs with lyrics: show Whisper the stretch of lyrics it's most likely hearing next (where the alignment so far reached).
           const hint = { interview: 'A conversation between people.', lesson: 'A tutorial explaining a topic step by step.' }[kind()] || '';
-          const words = [hint, $('tr-words').value.trim()].filter(Boolean).join(' '), prev = lyricWords ? joinToks(lyricWords.slice(Math.max(0, lyricPos(lyricWords, heard) - 3), lyricPos(lyricWords, heard) + 55)) : text.length ? text[text.length - 1].slice(-220) : '';
+          const words = [hint, ...(lyricLines ? [songInfo().title, songInfo().artist] : [$('tr-words').value.trim()])].filter(Boolean).join(' '), prev = lyricWords ? joinToks(lyricWords.slice(Math.max(0, lyricPos(lyricWords, heard) - 3), lyricPos(lyricWords, heard) + 55)) : text.length ? text[text.length - 1].slice(-220) : '';
           // With lyrics on Auto detect the language is never locked from the first piece (any mix of languages works);
           // it's set only when the lyrics' script points to one language.
           const open = !lsel && lyricLines && (lyricLang === 'mixed' || lyricLang === 'open' || !lyricLang);
@@ -2466,7 +2470,8 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
           if (j.ok) r = j; else if (j.code === 'ai-quota' || j.code === 'visitor-limit' || tries) { status(`<p class="err">${esc(j.error || 'The transcription service didn’t answer.')}</p>${segs.length ? '<p class="muted">Here’s what was done before it stopped:</p>' : ''}`); if (segs.length) finish(segs, text, [...langs].join(','), true); return; }
         } catch { if (tries) { status('<p class="err">Couldn’t reach the site. Check your connection and try again.</p>'); return; } }
       }
-      lang = lang || r.language; // keep the first piece's language for the rest, so it stays consistent (not in Mixed mode)
+      // keep the language for the rest once a piece has enough words to be sure (an intro with a few unclear words can be misread)
+      if (!lang && r.text.trim().split(/\s+/).length >= 8 || !lang && [...r.text.replace(/\s/g, '')].length >= 20) lang = r.language;
       if (r.language) langs.add(r.language);
       r.segments.forEach((x) => { if (x.words) x.words = x.words.map((w) => [w[0], fixStart(w[0], w[1], w[2]), w[2]]); });
       if (r.segments.length) r.segments.forEach((x) => (x.words?.length ? lines(x.words, off) : [{ start: x.start + off, end: x.end + off, text: x.text.trim() }]).forEach((l) => segs.push(l)));
@@ -2796,11 +2801,11 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     ytt: () => ['ytt', ytt()],
     srtc: () => ['srt', srtColour()],
     // Enhanced LRC: each line, then each word with its own time, for karaoke-style lyric videos.
-    elrc: () => ['lrc', [`[ti:${fileBase.replace(/[-_]+/g, ' ')}]`, '[by:YT Tools lyrics sync]', ...(result.ly ? result.ly.lines.map((l) => lrcStamp(l.start + result.ly.shift) + l.words.filter((w) => !(w.gid && !w.rd)).map((w, k) => `${k && w.sp ? ' ' : ''}<${lrcStamp(w.t + result.ly.shift).slice(1, -1)}>${w.rd ? w.base : w.w}`).join('')) : result.segs.map((x) => lrcStamp(x.start) + x.text))].join('\n') + '\n'],
+    elrc: () => ['lrc', [...lrcHead(), ...(result.ly ? result.ly.lines.map((l) => lrcStamp(l.start + result.ly.shift) + l.words.filter((w) => !(w.gid && !w.rd)).map((w, k) => `${k && w.sp ? ' ' : ''}<${lrcStamp(w.t + result.ly.shift).slice(1, -1)}>${w.rd ? w.base : w.w}`).join('')) : result.segs.map((x) => lrcStamp(x.start) + x.text))].join('\n') + '\n'],
     csv: () => ['csv', '\ufeff' + ['start_seconds,end_seconds,start,text', ...result.segs.map((x) => [x.start.toFixed(2), x.end.toFixed(2), stamp(x.start), csvCell(x.text)].join(','))].join('\n') + '\n'],
     json: () => ['json', JSON.stringify({ language: result.lang, segments: result.segs.map((x) => ({ start: +x.start.toFixed(2), end: +x.end.toFixed(2), text: x.text })), text: plain(false) }, null, 2)],
   };
-  const lrc = () => result.ly ? [`[ti:${fileBase.replace(/[-_]+/g, ' ')}]`, '[by:YT Tools lyrics sync]', ...result.ly.lines.map((l) => lrcStamp(l.start + result.ly.shift) + l.text)].join('\n') + '\n' : [`[ti:${fileBase.replace(/[-_]+/g, ' ')}]`, '[by:YT Tools transcript]', ...result.segs.map((x) => lrcStamp(x.start) + x.text)].join('\n') + '\n';
+  const lrc = () => result.ly ? [...lrcHead(), ...result.ly.lines.map((l) => lrcStamp(l.start + result.ly.shift) + l.text)].join('\n') + '\n' : [`[ti:${fileBase.replace(/[-_]+/g, ' ')}]`, '[by:YT Tools transcript]', ...result.segs.map((x) => lrcStamp(x.start) + x.text)].join('\n') + '\n';
   // a cue's end: at least a short moment on screen, but never past the next cue's start
   const cueEnd = (i) => { const x = result.segs[i], nx = result.segs[i + 1], minDur = result.ly?.style === 'word' ? 0.1 : 0.5; let e = Math.max(x.end, x.start + minDur); if (nx) e = Math.min(e, Math.max(x.start + 0.05, nx.start)); return e; };
   const srt = () => result.segs.map((x, i) => `${i + 1}\n${stamp(x.start, true)} --> ${stamp(cueEnd(i), true)}\n${x.text}\n`).join('\n');
@@ -2811,7 +2816,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     const k = b.dataset.tr;
     if (k === 'copy-times') copyText(plain(true), b);
     if (k === 'copy-plain') copyText(plain(false), b);
-    if (k === 'dl') { const f = $('tr-fmt').value, [ext, body] = TR_MAKE[f](); save(`${fileBase}${f === 'times' ? '-with-times' : f === 'elrc' ? '-karaoke' : f === 'srtc' ? '-colour' : ''}.${ext}`, body); }
+    if (k === 'dl') { const f = $('tr-fmt').value, [ext, body] = TR_MAKE[f](); save(`${dlBase()}${f === 'times' ? '-with-times' : f === 'elrc' ? '-karaoke' : f === 'srtc' ? '-colour' : ''}.${ext}`, body); }
   });
   const LY_NOTES = { line: 'Each line lights up when it’s sung; downloads have one entry per line.', word: 'Each word lights up as it’s sung; downloads are timed word by word (LRC becomes karaoke LRC).' };
   let lyPick = 'line';
@@ -2827,7 +2832,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     const b = e.target.closest('[data-trtask]'); if (!b) return;
     document.querySelectorAll('#tr-task [data-trtask]').forEach((x) => x.classList.toggle('on', x === b));
     const ly = b.dataset.trtask === 'lyrics';
-    $('tr-lyrics-wrap').hidden = !ly; $('ly-style-pre-wrap').hidden = !ly; $('tr-mode').closest('label').hidden = ly; $('tr-translate').closest('label').hidden = ly; if (ly) $('tr-translate').checked = false;
+    $('tr-lyrics-wrap').hidden = !ly; $('ly-style-pre-wrap').hidden = !ly; $('tr-mode').closest('label').hidden = ly; $('tr-translate').closest('label').hidden = ly; $('tr-words').closest('label').hidden = ly; document.querySelectorAll('.tr-song').forEach((x) => { x.hidden = !ly; }); if (ly) $('tr-translate').checked = false;
     $('tr-pick').textContent = ly ? 'Choose the song' : 'Choose a video or audio file';
   });
   $('tr-pick').addEventListener('click', () => $('tr-file').click());
