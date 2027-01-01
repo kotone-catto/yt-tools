@@ -2454,6 +2454,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
   }
   async function go(file) {
     if (!file) return;
+    if (lyricsTask()) { lastSong = file.name; dropHint(file.name); }
     const cleaned = lyricsTask() ? cleanLyrics($('tr-lyrics').value) : null, lyricLines = cleaned ? cleaned.lines : null; lastSkipped = cleaned?.skipped || 0;
     if (lyricLines && !lyricLines.length) { out.innerHTML = '<p class="err">Paste the song’s lyrics first, one lyric line per line.</p>'; $('tr-lyrics').focus(); return; }
     if (fileUrl) URL.revokeObjectURL(fileUrl); fileUrl = URL.createObjectURL(file);
@@ -2903,6 +2904,13 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
   function moveLine(i, t) { const l = result.ly.lines[i], d = t - l.start; l.est = false; l.start = t; l.end += d; l.words.forEach((w) => { w.t += d; if (w.e != null) w.e += d; }); result.ly.lines.sort((a, b) => a.start - b.start); fixEnds(); syncSegs(); drawLyLines(); }
   // ---- Tap along: the singer's own timing, from the person listening. Reaction time is taken off each tap.
   let tap = null; const REACT = 0.12;
+  // the drop area's line: on the lyrics page it names the chosen song, or asks for the song file
+  let lastSong = null;
+  function dropHint(name) {
+    const el = $('tr-drop-hint'); if (!el) return;
+    if (!lyricsTask()) { el.textContent = 'or drop it here · TikToks, Shorts, long videos, podcasts, songs'; return; }
+    el.textContent = name ? `🎵 ${name}` : 'or drop the song file here';
+  }
   function tapShow() {
     const box = $('ly-tap'); if (!box || !result?.ly) return;
     box.hidden = !tap; document.querySelector('.ly-tapbar').hidden = !!tap;
@@ -3032,6 +3040,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     const ly = b.dataset.trtask === 'lyrics';
     $('tr-lyrics-wrap').hidden = !ly; $('ly-style-pre-wrap').hidden = !ly; $('tr-mode').closest('label').hidden = ly; $('tr-translate').closest('label').hidden = ly; $('tr-words').closest('label').hidden = ly; document.querySelectorAll('.tr-song').forEach((x) => { x.hidden = !ly; }); if (ly) $('tr-translate').checked = false;
     $('tr-pick').textContent = ly ? 'Choose the song' : 'Choose a video or audio file';
+    dropHint(ly ? lastSong : null);
   });
   $('tr-pick').addEventListener('click', () => $('tr-file').click());
   $('tr-file').addEventListener('change', (e) => { go(e.target.files[0]); e.target.value = ''; });

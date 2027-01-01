@@ -217,7 +217,7 @@
     <div class="tr-drop" id="tr-drop">
       <input id="tr-file" type="file" accept="video/*,audio/*,.mkv,.mov,.m4a,.mp3,.wav" hidden>
       <button type="button" id="tr-pick">Choose a video or audio file</button>
-      <p class="muted">or drop it here · TikToks, Shorts, long videos, podcasts, songs</p>
+      <p class="muted" id="tr-drop-hint">or drop it here · TikToks, Shorts, long videos, podcasts, songs</p>
     </div>
     <div class="tr-opts"><label class="tr-modewrap">What’s in it<select id="tr-mode"><option value="auto" selected>Auto detect</option><option value="talk">Talking (vlogs, videos, Shorts)</option><option value="interview">Podcast or interview</option><option value="lesson">Tutorial, lecture or course</option><option value="noisy">Gaming, music or loud background</option><option value="quiet">Quiet voice, whispers or ASMR</option><option value="phone">Phone call or rough recording</option></select></label><label class="tr-words">Names and words to get right (optional)<input id="tr-words" type="text" maxlength="200" placeholder="e.g. your channel name, guests, products, slang"></label><label class="tr-words tr-song" hidden>Song title (optional)<input id="tr-title" type="text" maxlength="120" placeholder="e.g. Silver Skies"></label><label class="tr-words tr-song" hidden>Artist (optional)<input id="tr-artist" type="text" maxlength="120" placeholder="e.g. your artist name"></label><label>Language<select id="tr-lang"><option value="">Auto detect</option><option value="mixed">Mixed languages (detect each part)</option></select></label><label class="tr-tl"><input type="checkbox" id="tr-translate"> Translate into English</label></div>
     <div id="tr-out" aria-live="polite"></div>
