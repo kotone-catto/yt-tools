@@ -2440,7 +2440,8 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
   }
   async function go(file) {
     if (!file) return;
-    const lyricLines = lyricsTask() ? $('tr-lyrics').value.split('\n').map((l) => l.trim()).filter(Boolean) : null;
+    // section labels copied from lyric sites ([Verse 1], [Chorus: Name]) aren't sung: skip them (furigana [漢字|かんじ] stays)
+    const lyricLines = lyricsTask() ? $('tr-lyrics').value.split('\n').map((l) => l.trim()).filter((l) => l && !/^[\[［][^\]］|｜\/]*[\]］]$/.test(l)) : null;
     if (lyricLines && !lyricLines.length) { out.innerHTML = '<p class="err">Paste the song’s lyrics first, one lyric line per line.</p>'; $('tr-lyrics').focus(); return; }
     if (fileUrl) URL.revokeObjectURL(fileUrl); fileUrl = URL.createObjectURL(file);
     const lyricLang = lyricLines ? langFromText(lyricLines.join(' ')) : null;
@@ -2467,12 +2468,12 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
       if (me !== run) return;
       status(`<p class="muted">Transcribing ${stamp(secs)} of audio… piece ${k + 1} of ${pieces}</p><div class="gbar"><i style="width:${(k / pieces) * 100}%"></i></div><button type="button" class="ghost" data-tr-stop>Stop</button>`);
       const blob = wav(data.subarray(cp[k], cp[k + 1]), rate), off = cp[k] / rate;
-      let r = null;
+      let r = null; const lp = lyricWords ? lyricPos(lyricWords, heard) : 0; // how far the lyrics have got (worked out once per piece)
       for (let tries = 0; tries < 2 && !r; tries++) {
         try {
           // Songs with lyrics: show Whisper the stretch of lyrics it's most likely hearing next (where the alignment so far reached).
           const hint = { interview: 'A conversation between people.', lesson: 'A tutorial explaining a topic step by step.' }[kind()] || '';
-          const words = [hint, ...(lyricLines ? [songInfo().title, songInfo().artist] : [$('tr-words').value.trim()])].filter(Boolean).join(' '), prev = lyricWords ? (lyricPos(lyricWords, heard) >= lyricWords.length ? '' : joinToks(lyricWords.slice(Math.max(0, lyricPos(lyricWords, heard) - 3), lyricPos(lyricWords, heard) + 55))) : text.length ? text[text.length - 1].slice(-220) : '';
+          const words = [hint, ...(lyricLines ? [songInfo().title, songInfo().artist] : [$('tr-words').value.trim()])].filter(Boolean).join(' '), prev = lyricWords ? (lp >= lyricWords.length ? '' : joinToks(lyricWords.slice(Math.max(0, lp - 3), lp + 55))) : text.length ? text[text.length - 1].slice(-220) : '';
           // With lyrics on Auto detect the language is never locked from the first piece (any mix of languages works);
           // it's set only when the lyrics' script points to one language.
           const open = !lsel && lyricLines && (lyricLang === 'mixed' || lyricLang === 'open' || !lyricLang);
@@ -2480,7 +2481,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
           const qs = new URLSearchParams({ mode: detected || kind(), ...(useLang ? { lang: useLang } : {}), ...($('tr-translate').checked ? { task: 'translate' } : {}), ...(words || prev ? { prompt: [words, prev].filter(Boolean).join('. ') } : {}) });
           const res = await fetch('/api/transcribe?' + qs, { method: 'POST', body: blob, headers: { 'content-type': 'audio/wav' } });
           const j = await res.json().catch(() => ({}));
-          if (j.ok) r = j; else if (j.code === 'ai-quota' || j.code === 'visitor-limit' || tries) { status(`<p class="err">${esc(j.error || 'The transcription service didn’t answer.')}</p>${segs.length ? '<p class="muted">Here’s what was done before it stopped:</p>' : ''}`); if (segs.length) finish(segs, text, [...langs].join(','), true); return; }
+          if (j.ok) r = j; else if (j.code === 'ai-quota' || j.code === 'visitor-limit' || tries) { status(`<p class="err">${esc(j.error || 'The transcription service didn’t answer.')}</p>${segs.length ? '<p class="muted">Here’s what was done before it stopped:</p>' : ''}`); if (lyricLines && heard.length) { const err = out.innerHTML; finishLyrics(lyricLines, heard, [...langs].join(','), secs); out.insertAdjacentHTML('afterbegin', err); return; } if (segs.length) finish(segs, text, [...langs].join(','), true); return; }
         } catch { if (tries) { status('<p class="err">Couldn’t reach the site. Check your connection and try again.</p>'); return; } }
       }
       // keep the language for the rest once a piece has enough words to be sure (an intro with a few unclear words can be misread)
@@ -2697,7 +2698,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     out.forEach((q, i) => { const nx = out[i + 1]; if (nx && q.e > nx.s) q.e = Math.max(q.s + 0.04, nx.s); }); // never overlapping
     return out;
   }
-  const xml = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const xml = (t) => String(t).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   // YouTube's own timed-text format (SRV3): pens carry the colours and a dark outline so lyrics read on any video.
   // YouTube nudges every position toward the centre (x → 2% + 0.96x); undo that so lines land where they were placed.
   const ytPos = (pct) => Math.max(0, Math.min(100, Math.round((pct - 2) / 0.96)));
@@ -2714,11 +2715,12 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     const avMain = c.next && row === 2 ? av - gap : av, avNext = c.next && row === 2 ? av : av + gap;
     const rbText = c.ruby === 'below' ? 5 : 4;
     // a caption's pieces as <s> elements; level scales the see-through for fades
-    const sp = (parts, level = 1) => {
+    const sp = (parts, level = 1, shiftBy = 0) => {
       const fo = String(Math.round(Number(c.fo) * level)), edge = level >= 1 || c.edge.toUpperCase() === '#222222';
       const out = [];
       parts.forEach((x) => {
-        const t = x.off ? ` t="${ms(x.off)}"` : '';
+        // words appearing one by one: their time from THIS caption's start (fade steps start later than the line)
+        const o = x.off != null ? x.off - shiftBy : 0, t = o > 0.001 ? ` t="${ms(o)}"` : '';
         if (x.rd) { // furigana: base, "(", reading, ")" — phones without furigana show it as 漢字(かんじ)
           out.push(`<s p="${penOf(x.col, fo, 1, edge)}"${t}>${xml(x.text)}</s>`, `<s p="${penOf(x.col, fo, 2, edge)}">(</s>`, `<s p="${penOf(x.col, fo, rbText, edge)}">${xml(x.rd)}</s>`, `<s p="${penOf(x.col, fo, 2, edge)}">)</s>`);
         } else out.push(`<s p="${penOf(x.col, fo, 0, edge)}"${t}>${xml(x.text)}</s>`);
@@ -2736,10 +2738,10 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
       const nextP = (s0, e0, level = 1) => (c.next && q.next ? para(s0, e0, 2, { single: penOf(c.text, String(Math.round(110 * level)), 0, level >= 1), text: xml(q.next) }) : '');
       const fadeIn = c.fade && (q.first ?? true) && q.e - q.s > 2 * F, fadeOut = c.fade && (q.last ?? true) && q.e - q.s > 2 * F;
       let s0 = q.s, e0 = q.e;
-      if (fadeIn) { STEPS.forEach((lv, k) => { const a = q.s + (k * F) / 3, b = q.s + ((k + 1) * F) / 3; lines.push(para(a, b, 1, sp(q.parts, lv)), nextP(a, b, lv)); }); s0 = q.s + F; }
+      if (fadeIn) { STEPS.forEach((lv, k) => { const a = q.s + (k * F) / 3, b = q.s + ((k + 1) * F) / 3; lines.push(para(a, b, 1, sp(q.parts, lv, a - q.s)), nextP(a, b, lv)); }); s0 = q.s + F; }
       if (fadeOut) e0 = q.e - F;
-      lines.push(para(s0, e0, 1, sp(q.parts)), nextP(s0, e0));
-      if (fadeOut) [...STEPS].reverse().forEach((lv, k) => { const a = e0 + (k * F) / 3, b = e0 + ((k + 1) * F) / 3; lines.push(para(a, b, 1, sp(q.parts, lv)), nextP(a, b, lv)); });
+      lines.push(para(s0, e0, 1, sp(q.parts, 1, s0 - q.s)), nextP(s0, e0));
+      if (fadeOut) [...STEPS].reverse().forEach((lv, k) => { const a = e0 + (k * F) / 3, b = e0 + ((k + 1) * F) / 3; lines.push(para(a, b, 1, sp(q.parts, lv, a - q.s)), nextP(a, b, lv)); });
     });
     const back = c.bo !== '0' ? ` bc="${c.bg.toUpperCase()}" bo="${c.bo}"` : ' bo="0"';
     const head = [...pens].map(([key, id]) => { const [cl, fo, rb, edge] = key.split('/'); const e = edge === '1' && c.et !== '0' ? ` et="${c.et}" ec="${c.edge.toUpperCase()}"` : ''; return `<pen id="${id}" fc="${cl}" fo="${fo}"${back}${e}${style}${rb !== '0' ? ` rb="${rb}"` : ''}/>`; }).join('\n');
@@ -2792,7 +2794,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
   }
   // keep each line's end just before the next line starts after an edit
   function fixEnds() { const ls = result.ly.lines; ls.forEach((l, i) => { const nx = ls[i + 1]; if (nx && l.end > nx.start - 0.05) l.end = Math.max(l.start + 0.3, nx.start - 0.05); if (l.end < l.start + 0.3) l.end = l.start + 0.3; }); }
-  function moveLine(i, t) { const l = result.ly.lines[i], d = t - l.start; l.start = t; l.end += d; l.words.forEach((w) => { w.t += d; if (w.e != null) w.e += d; }); fixEnds(); syncSegs(); drawLyLines(); }
+  function moveLine(i, t) { const l = result.ly.lines[i], d = t - l.start; l.start = t; l.end += d; l.words.forEach((w) => { w.t += d; if (w.e != null) w.e += d; }); result.ly.lines.sort((a, b) => a.start - b.start); fixEnds(); syncSegs(); drawLyLines(); }
   let lyRaf = 0;
   function lyFollow() {
     const a = $('ly-audio'); if (!a || !result?.ly) return;
