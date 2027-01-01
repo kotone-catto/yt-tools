@@ -2739,7 +2739,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
       <ol class="ly-lines" id="ly-lines"></ol>
       <div class="tr-cols ly-copy"><div class="copyrow"><h3>Timed lyrics</h3><button type="button" class="copy" data-tr="copy-times">Copy</button></div><div class="copyrow"><h3>Plain lyrics</h3><button type="button" class="copy" data-tr="copy-plain">Copy</button></div></div>
       <div class="tr-dl"><label>Download as<select id="tr-fmt">${TR_FORMATS.map(([k, n]) => `<option value="${k}"${k === 'lrc' ? ' selected' : ''}>${n}</option>`).join('')}<option value="elrc">Lyrics with word timing, karaoke (.lrc)</option><option value="ytt">YouTube captions with colours (.ytt)</option><option value="srtc">Subtitles with colours (.srt)</option></select></label><button type="button" data-tr="dl">Download</button></div>
-      <div class="ly-colors"><span>Colours</span><label>Text <select id="ly-c-kind"><option value="solid">One colour</option><option value="grad">Gradient</option></select><input type="color" id="ly-c-text" value="#ffffff"><input type="color" id="ly-c-text2" value="#7cc7ff" hidden aria-label="Gradient end colour"></label><label>Sung word <input type="color" id="ly-c-hi" value="#ffd400"></label><label>Edge <select id="ly-c-et"><option value="3">Outline</option><option value="1">Hard shadow</option><option value="4">Soft shadow</option><option value="2">Raised (bevel)</option><option value="0">None</option></select><input type="color" id="ly-c-edge" value="#000000" aria-label="Edge colour"></label><span class="ly-cprev" id="ly-cprev"></span></div>
+      <div class="ly-colors"><span>Colours</span><label>Text <select id="ly-c-kind"><option value="solid">One colour</option><option value="grad">Gradient</option></select><input type="color" id="ly-c-text" value="#ffffff"><input type="color" id="ly-c-text2" value="#7cc7ff" hidden aria-label="Gradient end colour"></label><label id="ly-c-hi-wrap">Sung word <input type="color" id="ly-c-hi" value="#ffd400"></label><label>Edge <select id="ly-c-et"><option value="3">Outline</option><option value="1">Hard shadow</option><option value="4">Soft shadow</option><option value="2">Raised (bevel)</option><option value="0">None</option></select><input type="color" id="ly-c-edge" value="#000000" aria-label="Edge colour"></label><span class="ly-cprev" id="ly-cprev"></span></div>
       <details class="ly-more"><summary>More caption styles</summary><div class="ly-colors">
         <label>Font <select id="ly-c-fs"><option value="4">Clean (default)</option><option value="2">Serif</option><option value="1">Typewriter</option><option value="3">Mono</option><option value="5">Casual</option><option value="6">Handwritten</option><option value="7">Small caps</option></select></label>
         <label>Size <select id="ly-c-sz"><option value="75">Small</option><option value="100" selected>Normal</option><option value="125">Big</option><option value="150">Bigger</option><option value="200">Huge</option></select></label>
@@ -2749,7 +2749,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
         <label>Position <select id="ly-c-pos"><option value="bottom">Bottom</option><option value="middle">Middle</option><option value="top">Top</option><option value="custom">Anywhere…</option></select></label><span class="ly-xy" id="ly-xy" hidden><label>Across <input type="range" id="ly-c-px" min="0" max="100" value="50"></label><label>Up–down <input type="range" id="ly-c-py" min="0" max="100" value="85"></label></span>
         <label>Align <select id="ly-c-al"><option value="center">Centre</option><option value="left">Left</option><option value="right">Right</option></select></label>
         <label><input type="checkbox" id="ly-c-next"> Show the next line, faded</label>
-        <label>Word by word style <select id="ly-c-kara"><option value="colour">Words change colour</option><option value="appear">Words appear one by one</option></select></label>
+        <label id="ly-c-kara-wrap">Word by word style <select id="ly-c-kara"><option value="colour">Words change colour</option><option value="appear">Words appear one by one</option></select></label>
         <label><input type="checkbox" id="ly-c-perline"> A colour for each line (duets, choruses)</label>
         <label><input type="checkbox" id="ly-c-fade"> Fade lines in and out</label>
         <label>Furigana <select id="ly-c-ruby"><option value="above">Above</option><option value="below">Below</option></select></label>
@@ -2980,6 +2980,8 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     lyPick = v;
     document.querySelectorAll('[data-ly-pre],[data-ly-style]').forEach((x) => x.classList.toggle('on', (x.dataset.lyPre || x.dataset.lyStyle) === v));
     $('ly-pre-note').textContent = LY_NOTES[v]; if ($('ly-style-note')) $('ly-style-note').textContent = LY_NOTES[v];
+    // the sung-word colour and karaoke style only apply word by word
+    ['ly-c-hi-wrap', 'ly-c-kara-wrap'].forEach((id) => { if ($(id)) $(id).hidden = v !== 'word'; });
     if (result?.ly) { result.ly.style = v; syncSegs(); drawLyLines(); lyFollow(); paintColPrev(); }
   }
   $('tr-task').addEventListener('click', (e) => {

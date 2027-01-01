@@ -901,7 +901,7 @@ select option:checked{background-color:var(--accent);color:#fff}
 .ly-style-pre{margin:0 0 12px}.ly-style[hidden]{display:none!important}
 .ly-colors{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:12px 0 2px;font-size:13px;font-weight:600;color:var(--mute)}
 .ly-colors label{display:flex;gap:6px;align-items:center}.ly-colors input[type=color]{width:34px;height:28px;min-height:0;padding:2px;border-radius:8px;cursor:pointer}
-.ly-cprev{padding:6px 12px;border-radius:10px;background:#3a3f4b linear-gradient(135deg,#2b3a55,#5a3d5c);font-size:15px}.ly-cprev b{font-weight:800;text-shadow:-1px -1px 0 var(--edge),1px -1px 0 var(--edge),-1px 1px 0 var(--edge),1px 1px 0 var(--edge)}
+.ly-cprev{padding:6px 12px;border-radius:10px;background:#3a3f4b linear-gradient(135deg,#2b3a55,#5a3d5c);font-size:15px}.ly-cprev b{font-weight:inherit;text-shadow:inherit}
 .ly-colors select{min-height:30px;padding:2px 26px 2px 10px;font-size:13px;width:auto}.ly-colors input[type=color][hidden]{display:none}
 .ly-more{margin:8px 0 2px}.ly-more summary{cursor:pointer;font-size:13px;font-weight:700;color:var(--accent);padding:4px 0}.ly-more .ly-colors{margin-top:6px}
 .ly-colors input[type=checkbox]{width:16px;height:16px;min-height:0;margin:0}.ly-cprev{line-height:1.5;min-width:150px}
@@ -910,3 +910,4 @@ select option:checked{background-color:var(--accent);color:#fff}
 .ly-ruby{display:block;font-size:12px}.ly-warn{color:#b26b00}:root[data-theme=dark] .ly-warn{color:#ffb547}@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .ly-warn{color:#ffb547}}
 .tr-opts label.tr-words[hidden]{display:none!important}
 .ov-prev{position:relative;height:var(--ovh,200px)}.ov-prev iframe{position:absolute;left:0;top:0;transform-origin:0 0}
+.ly-colors label[hidden]{display:none!important}
