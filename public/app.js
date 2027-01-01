@@ -2725,17 +2725,21 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     }
     // a furigana group keeps one time (its first character's) so it lights up as a whole
     lines.forEach((l) => l.words.forEach((w, k) => { if (w.gid && !w.rd) w.t = l.words[k - 1].t; }));
+    // lines the transcriber didn't hear are estimates: marked so they can be checked (or tapped along)
+    lines.forEach((l, li) => { l.est = spreadRun.has(li) || !lineIdx[li].some((gi) => anchored.has(gi)); });
     // a line ends when its last word does (held notes included), or 2 s after it starts if that's unknown; never past the next line
     lines.forEach((l, i) => { const nx = lines[i + 1], lw = l.words[l.words.length - 1], lastEnd = lw.e != null && lw.e > lw.t ? lw.e + 0.3 : lw.t + 2; l.end = Math.max(l.start + 0.5, Math.min(nx ? nx.start - 0.05 : secs, lastEnd)); });
     const matched = Math.min(1, ok.filter((a) => match[a[0]] >= 0).length / Math.max(1, L.length)); // words really heard (not the misheard ones)
-    result = { segs: [], lang, ly: { lines, shift: 0, matched, style: lyPick } };
+    tap = null; result = { segs: [], lang, ly: { lines, shift: 0, matched, style: lyPick } };
     syncSegs();
     const q = matched >= 0.75 ? ['good', 'Great match'] : matched >= 0.45 ? ['fair', 'Good match, worth a quick check'] : ['poor', 'Hard to hear the lyrics clearly; check the times'];
     out.innerHTML = `<p class="tr-sum"><span class="pill ${q[0] === 'good' ? 'monetized' : q[0] === 'fair' ? 'likely' : 'unlikely'}">${q[1]}</span> <span class="muted">${Math.round(matched * 100)}% of your lyrics’ words were heard and placed exactly; the rest sit between them. Play it and fix anything that’s off.${lastSkipped ? ` Left out ${lastSkipped} section label${lastSkipped === 1 ? '' : 's'} like [Chorus].` : ''}</span></p>
       <div class="ly-player"><audio id="ly-audio" controls preload="auto" src="${fileUrl}"></audio>
         <label class="ly-shift">Move all lines <input type="range" id="ly-shift" min="-2" max="2" step="0.05" value="0"><b id="ly-shift-v">0.00 s</b></label></div>
       <div class="ly-style"><span>Timing</span><div class="seg mini" id="ly-style" role="group" aria-label="Line by line or word by word"><button type="button" data-ly-style="line" class="on">Line by line</button><button type="button" data-ly-style="word">Word by word</button></div><span class="muted" id="ly-style-note">Each line lights up when it’s sung; downloads have one entry per line.</span></div>
-      <p class="muted ly-help">Click a line to jump there. While it plays, click a line’s time to set it to “now”, or use − / + to nudge it by a tenth of a second.</p>
+      <p class="muted ly-help">Click a line to jump there. While it plays, click a line’s time to set it to “now”, or use − / + to nudge it by a tenth of a second.${lines.some((l) => l.est) ? ` <b class="ly-est-note">${lines.filter((l) => l.est).length} line${lines.filter((l) => l.est).length === 1 ? ' is' : 's are'} estimated</b> (marked ◌): they couldn’t be heard clearly, usually vocal chops or effects.` : ''}</p>
+      <div class="ly-tapbar"><button type="button" data-ly-tap="start">Tap along${lines.some((l) => l.est) ? ' from the first estimated line' : ''}</button><span class="muted">Play the song and press Space (or Tap) the moment each line starts. Each tap sets that line and moves to the next.</span></div>
+      <div class="ly-tap" id="ly-tap" hidden><div class="ly-tap-next"><span class="muted">Tap when you hear:</span> <b id="ly-tap-text"></b></div><button type="button" class="ly-tap-btn" data-ly-tap="tap">Tap</button><button type="button" class="ghost" data-ly-tap="undo">Undo</button><button type="button" class="ghost" data-ly-tap="stop">Done</button></div>
       <ol class="ly-lines" id="ly-lines"></ol>
       <div class="tr-cols ly-copy"><div class="copyrow"><h3>Timed lyrics</h3><button type="button" class="copy" data-tr="copy-times">Copy</button></div><div class="copyrow"><h3>Plain lyrics</h3><button type="button" class="copy" data-tr="copy-plain">Copy</button></div></div>
       <div class="tr-dl"><label>Download as<select id="tr-fmt">${TR_FORMATS.map(([k, n]) => `<option value="${k}"${k === 'lrc' ? ' selected' : ''}>${n}</option>`).join('')}<option value="elrc">Lyrics with word timing, karaoke (.lrc)</option><option value="ytt">YouTube captions with colours (.ytt)</option><option value="srtc">Subtitles with colours (.srt)</option></select></label><button type="button" data-tr="dl">Download</button></div>
@@ -2890,13 +2894,51 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
   }
   function drawLyLines() {
     const box = $('ly-lines'); if (!box) return;
-    box.innerHTML = result.ly.lines.map((l, i) => `<li data-ly="${i}"><button type="button" class="ly-t" data-ly-set="${i}" title="Set to the song’s current time">${lrcStamp(l.start + result.ly.shift).slice(1, -1)}</button>
+    box.innerHTML = result.ly.lines.map((l, i) => `<li data-ly="${i}"${l.est ? ' class="est" title="Estimated: this line couldn’t be heard clearly (vocal chops, effects). Check it, or use Tap along."' : ''}${i === tap?.i ? ' data-tapnext' : ''}><button type="button" class="ly-t" data-ly-set="${i}" title="Set to the song’s current time">${lrcStamp(l.start + result.ly.shift).slice(1, -1)}</button>
       <button type="button" class="ly-n" data-ly-nudge="${i}" data-by="-0.1" aria-label="Earlier">−</button><button type="button" class="ly-n" data-ly-nudge="${i}" data-by="0.1" aria-label="Later">+</button>
       ${$('ly-c-perline')?.checked ? `<input type="color" class="ly-lc" data-ly-col="${i}" value="${l.col || lyCol().text}" aria-label="Colour for this line">` : ''}<span class="ly-txt" data-ly-seek="${i}">${result.ly.style === 'word' ? l.words.map((w, k) => `${k && w.sp ? ' ' : ''}<span class="ly-w" data-w="${k}">${esc(w.rd ? w.w : w.w)}</span>`).join('') : esc(l.text)}${l.words.some((w) => w.rd) ? `<span class="ly-ruby muted">${esc(joinToks(l.words, true))}</span>` : ''}</span></li>`).join('');
   }
   // keep each line's end just before the next line starts after an edit
   function fixEnds() { const ls = result.ly.lines; ls.forEach((l, i) => { const nx = ls[i + 1]; if (nx && l.end > nx.start - 0.05) l.end = Math.max(l.start + 0.3, nx.start - 0.05); if (l.end < l.start + 0.3) l.end = l.start + 0.3; }); }
-  function moveLine(i, t) { const l = result.ly.lines[i], d = t - l.start; l.start = t; l.end += d; l.words.forEach((w) => { w.t += d; if (w.e != null) w.e += d; }); result.ly.lines.sort((a, b) => a.start - b.start); fixEnds(); syncSegs(); drawLyLines(); }
+  function moveLine(i, t) { const l = result.ly.lines[i], d = t - l.start; l.est = false; l.start = t; l.end += d; l.words.forEach((w) => { w.t += d; if (w.e != null) w.e += d; }); result.ly.lines.sort((a, b) => a.start - b.start); fixEnds(); syncSegs(); drawLyLines(); }
+  // ---- Tap along: the singer's own timing, from the person listening. Reaction time is taken off each tap.
+  let tap = null; const REACT = 0.12;
+  function tapShow() {
+    const box = $('ly-tap'); if (!box || !result?.ly) return;
+    box.hidden = !tap; document.querySelector('.ly-tapbar').hidden = !!tap;
+    if (!tap) return;
+    const l = result.ly.lines[tap.i]; $('ly-tap-text').textContent = l ? l.text : 'All lines done';
+    drawLyLines(); document.querySelector('#ly-lines li[data-tapnext]')?.scrollIntoView({ block: 'nearest' });
+  }
+  function tapStart() {
+    const ls = result.ly.lines, first = Math.max(0, ls.findIndex((l) => l.est)), a = $('ly-audio');
+    tap = { i: first, undo: [] }; a.currentTime = Math.max(0, ls[first].start + result.ly.shift - 3); a.play(); tapShow();
+  }
+  function tapHit() {
+    const a = $('ly-audio'), ls = result.ly.lines; if (!tap || !a || tap.i >= ls.length) return;
+    const t = Math.max(0, a.currentTime - REACT - result.ly.shift), l = ls[tap.i];
+    tap.undo.push({ i: tap.i, snap: ls.map((x) => ({ start: x.start, est: x.est, w: x.words.map((w) => [w.t, w.e]) })) });
+    // keep the line's word rhythm: shift it, and squeeze it if it would run into the next line
+    const d = t - l.start, nx = ls[tap.i + 1], span = l.words[l.words.length - 1].t - l.start;
+    l.words.forEach((w) => { w.t += d; if (w.e != null) w.e += d; }); l.start = t; l.est = false;
+    if (nx && !nx.est && span > 0 && t + span > nx.start - 0.15) { const k = Math.max(0.1, nx.start - 0.15 - t) / span; l.words.forEach((w) => { w.t = t + (w.t - t) * k; if (w.e != null) w.e = t + (w.e - t) * k; }); }
+    // untapped lines that now sit before this tap move just after it (kept in order, still marked as estimates)
+    for (let j = tap.i + 1, n = 1; j < ls.length && ls[j].start <= t + 0.2; j++, n++) { const dj = t + 0.4 * n - ls[j].start; ls[j].words.forEach((w) => { w.t += dj; if (w.e != null) w.e += dj; }); ls[j].start += dj; ls[j].est = true; }
+    tap.i++; fixEnds(); syncSegs(); tapShow();
+  }
+  function tapUndo() {
+    const u = tap?.undo.pop(); if (!u) return;
+    result.ly.lines.forEach((x, k) => { const sn = u.snap[k]; x.start = sn.start; x.est = sn.est; x.words.forEach((w, q) => { w.t = sn.w[q][0]; if (sn.w[q][1] != null) w.e = sn.w[q][1]; }); });
+    tap.i = u.i; fixEnds(); syncSegs(); tapShow();
+  }
+  document.addEventListener('keydown', (e) => {
+    if (!tap || !$('ly-tap') || e.target.closest('input, textarea, select')) return;
+    if (e.code === 'Space') { e.preventDefault(); tapHit(); } else if (e.key === 'Backspace') { e.preventDefault(); tapUndo(); } else if (e.key === 'Escape') { tap = null; tapShow(); drawLyLines(); }
+  });
+  out.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ly-tap]'); if (!b || !result?.ly) return;
+    const k = b.dataset.lyTap; if (k === 'start') tapStart(); else if (k === 'tap') tapHit(); else if (k === 'undo') tapUndo(); else { tap = null; tapShow(); drawLyLines(); }
+  });
   let lyRaf = 0;
   function lyFollow() {
     const a = $('ly-audio'); if (!a || !result?.ly) return;
