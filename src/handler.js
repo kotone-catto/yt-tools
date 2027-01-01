@@ -143,7 +143,7 @@ async function transcribe(request, env) {
       ? { audio: btoa(bin), vad_filter: false, no_speech_threshold: 0.85, condition_on_previous_text: false, beam_size: 5, ...(prompt ? { initial_prompt: prompt } : {}) /* the lyrics themselves, in the song’s own language: an English lead-in pulled other languages toward English */, ...(/^[a-z]{2,3}$/.test(lang) ? { language: lang } : {}), ...(task === 'translate' ? { task } : {}) }
       // quiet voices and whispers: don't let the silence filter drop soft speech
       : { audio: btoa(bin), vad_filter: mode !== 'quiet', ...(mode === 'quiet' ? { no_speech_threshold: 0.8 } : {}), condition_on_previous_text: false, beam_size: 5, ...(prompt ? { initial_prompt: prompt } : {}), ...(/^[a-z]{2,3}$/.test(lang) ? { language: lang } : {}), ...(task === 'translate' ? { task } : {}) });
-    return json({ ok: true, language: r.transcription_info?.language || null, text: r.text || '', segments: (r.segments || []).map((x) => ({ start: x.start, end: x.end, text: x.text, ...(x.words?.length ? { words: x.words.map((w) => [w.word, w.start, w.end]) } : {}) })) });
+    return json({ ok: true, language: r.transcription_info?.language || null, languageProb: r.transcription_info?.language_probability ?? null, text: r.text || '', segments: (r.segments || []).map((x) => ({ start: x.start, end: x.end, text: x.text, ...(x.words?.length ? { words: x.words.map((w) => [w.word, w.start, w.end]) } : {}) })) });
   } catch (e) {
     const m = String(e?.message || e);
     if (/4006|neurons|daily free allocation|quota|limit/i.test(m)) return json({ ok: false, code: 'ai-quota', error: 'Today’s free transcription allowance is used up. It resets at midnight UTC.' }, 429);

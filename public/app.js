@@ -2322,7 +2322,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
 // The browser decodes the file's sound, turns it into small 16 kHz mono pieces of about 30 seconds (cut at
 // quiet moments so words aren't split), and the site's server transcribes each piece with Whisper.
 {
-  let run = 0, result = null, fileBase = 'transcript', fileUrl = null, lastDetected = null;
+  let run = 0, result = null, fileBase = 'transcript', fileUrl = null, lastDetected = null, lastUnsure = false;
   // Sync lyrics: optional song title and artist, for LRC headers, file names and the transcriber's hint
   const songInfo = () => ({ title: $('tr-title').value.trim(), artist: $('tr-artist').value.trim() });
   const lrcHead = () => { const { title, artist } = result?.ly ? songInfo() : {}; return [`[ti:${title || fileBase.replace(/[-_]+/g, ' ')}]`, ...(artist ? [`[ar:${artist}]`] : []), '[by:YT Tools lyrics sync]']; };
@@ -2434,7 +2434,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     if (fileUrl) URL.revokeObjectURL(fileUrl); fileUrl = URL.createObjectURL(file);
     const lyricLang = lyricLines ? langFromText(lyricLines.join(' ')) : null;
     const lyricWords = lyricLines ? lyricLines.flatMap((l, i) => parseLyricLine(l).toks.map((t, k) => (k === 0 && i ? { ...t, sp: true } : t))) : null, heard = [];
-    let detected = null; const me = ++run; result = null; fileBase = file.name.replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').slice(0, 60) || 'transcript';
+    let detected = null; lastUnsure = false; const me = ++run; result = null; fileBase = file.name.replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').slice(0, 60) || 'transcript';
     const status = (html) => { if (me === run) out.innerHTML = html; };
     status(`<p class="wait">Reading the sound from “${esc(file.name)}”…</p>`);
     let data, rate = 16000;
@@ -2448,7 +2448,8 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     } catch { status('<p class="err">Couldn’t read any sound from that file. Try an MP4, MOV, WebM, MP3, M4A or WAV file.</p>'); return; }
     const secs = data.length / rate, mins = secs / 60;
     if (mins > 120) { status('<p class="err">That’s over 2 hours of audio, more than the daily free allowance. Try a shorter file.</p>'); return; }
-    const cp = cuts(data, rate), pieces = cp.length - 1, segs = []; let text = [], lang = null; const langs = new Set();
+    const cp = cuts(data, rate), pieces = cp.length - 1, segs = []; let text = [], lang = null, bestProb = 0; const langs = new Set(), votes = {};
+    const topVote = () => Object.entries(votes).sort((x, y) => y[1] - x[1])[0]?.[0];
     const lsel = $('tr-lang').value;
     for (let k = 0; k < pieces; k++) {
       if (me !== run) return;
@@ -2471,7 +2472,11 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
         } catch { if (tries) { status('<p class="err">Couldn’t reach the site. Check your connection and try again.</p>'); return; } }
       }
       // keep the language for the rest once a piece has enough words to be sure (an intro with a few unclear words can be misread)
-      if (!lang && r.text.trim().split(/\s+/).length >= 8 || !lang && [...r.text.replace(/\s/g, '')].length >= 20) lang = r.language;
+      // Lock the language for the rest only when the transcriber is sure of it (at least 70%) and the piece has enough words;
+      // loud music or a short intro can make a wrong guess. Otherwise keep a vote, weighted by how sure it was.
+      const enough = r.text.trim().split(/\s+/).length >= 8 || [...r.text.replace(/\s/g, '')].length >= 20, prob = r.languageProb ?? 1;
+      if (r.language) { votes[r.language] = (votes[r.language] || 0) + prob * (enough ? 2 : 1); bestProb = Math.max(bestProb, r.language === topVote() ? prob : 0); }
+      if (!lang && enough && prob >= 0.7) lang = r.language;
       if (r.language) langs.add(r.language);
       r.segments.forEach((x) => { if (x.words) x.words = x.words.map((w) => [w[0], fixStart(w[0], w[1], w[2]), w[2]]); });
       if (r.segments.length) r.segments.forEach((x) => (x.words?.length ? lines(x.words, off) : [{ start: x.start + off, end: x.end + off, text: x.text.trim() }]).forEach((l) => segs.push(l)));
@@ -2481,7 +2486,13 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     }
     lastDetected = detected;
     if (lyricLines) return finishLyrics(lyricLines, heard, [...langs].join(','), secs);
-    finish(segs, text, [...langs].join(','), false);
+    // Unsure? Say so: low confidence, or the same short line over and over (what the transcriber writes when it can't make out the audio).
+    const sentences = text.join(' ').split(/[.!?。！？]+/).map((x) => x.trim().toLowerCase()).filter(Boolean), rep = {};
+    sentences.forEach((x) => { if (x.length < 40) rep[x] = (rep[x] || 0) + 1; });
+    const filler = Object.values(rep).some((n) => n >= 3 && n >= sentences.length / 2);
+    lastUnsure = !$('tr-lang').value && (bestProb < 0.6 || filler);
+    const shown = $('tr-lang').value === 'mixed' ? [...langs] : [lang || topVote()].filter(Boolean); // one language unless Mixed was picked
+    finish(segs, text, shown.join(','), false);
   }
   // ---- lyrics sync: match the user's lyrics, word by word, to the words Whisper heard (with their times) ----
   // ---- lyric lines → tokens. Languages written without spaces (Japanese, Chinese, Thai…) are split per character,
@@ -2768,7 +2779,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     result = { segs: segs.filter((x) => x.text), lang };
     const words = result.segs.reduce((t, x) => t + x.text.split(/\s+/).filter(Boolean).length, 0);
     const head = $('tr-out').querySelector('.err')?.outerHTML || '';
-    out.innerHTML = `${partial ? head : ''}<p class="muted tr-sum">${words.toLocaleString()} words${lang ? ` · ${esc(lang.split(',').map((c) => { try { return new Intl.DisplayNames([navigator.language || 'en'], { type: 'language' }).of(c === 'jw' ? 'jv' : c); } catch { return c; } }).join(', '))}` : ''}${$('tr-translate').checked ? ' · translated into English' : ''}${lastDetected ? ` · sounded like: ${esc(KIND_NAMES[lastDetected])}` : ''}</p>
+    out.innerHTML = `${partial ? head : ''}<p class="muted tr-sum">${words.toLocaleString()} words${lang ? ` · ${esc(lang.split(',').map((c) => { try { return new Intl.DisplayNames([navigator.language || 'en'], { type: 'language' }).of(c === 'jw' ? 'jv' : c); } catch { return c; } }).join(', '))}` : ''}${$('tr-translate').checked ? ' · translated into English' : ''}${lastDetected ? ` · sounded like: ${esc(KIND_NAMES[lastDetected])}` : ''}</p>${lastUnsure && !partial ? '<p class="muted ly-warn">The language isn’t certain. If the words look wrong, pick the language from the Language menu and try again.</p>' : ''}
       <div class="tr-cols">
         <div><div class="copyrow"><h3>With times</h3><button type="button" class="copy" data-tr="copy-times">Copy</button></div><div class="tr-text" id="tr-text"></div></div>
         <div><div class="copyrow"><h3>Plain text</h3><button type="button" class="copy" data-tr="copy-plain">Copy</button></div><div class="tr-text tr-plain" id="tr-plain"></div></div>
