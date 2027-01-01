@@ -47,6 +47,13 @@ async function api(path, params, key, fetchFn) {
 
 const num = (v) => (v == null ? null : Number(v));
 
+// Whether a video's length makes it a Short, given when it was posted: Shorts started in September 2020 (up to 60 s)
+// and allowed up to 3 minutes from October 2024. Older short videos are just short videos.
+export function shortByLength(dur, published) {
+  const t = Date.parse(published || '');
+  if (!(dur > 0) || (t && t < Date.parse('2020-09-14'))) return false;
+  return dur <= (t && t < Date.parse('2024-10-15') ? 60 : 180);
+}
 export function seconds(iso) {
   const m = String(iso || '').match(/P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
   if (!m) return 0;
@@ -143,7 +150,7 @@ async function recentVideos(channelId, uploads, key, fetchFn, max = 50, withText
       published,
       ageDays: Math.round(ageDays * 10) / 10,
       duration: dur,
-      isShort: shortSet ? shortSet.has(v.id) || (shortsPartial && dur > 0 && dur <= 180) : dur > 0 && dur <= 180,
+      isShort: shortSet ? shortSet.has(v.id) || (shortsPartial && shortByLength(dur, published)) : shortByLength(dur, published),
       isLive: !!v.liveStreamingDetails,
       licensed: !!v.contentDetails.licensedContent,
       // Words to search within a channel (only for the uploads list): tags and the start of the description.
@@ -301,7 +308,7 @@ export async function searchChannel(raw, q, key, fetchFn = fetch) {
   const now = Date.now();
   const videos = (d.items || []).map((v) => {
     const dur = seconds(v.contentDetails.duration), ageDays = Math.max((now - Date.parse(v.snippet.publishedAt)) / DAY, 1 / 24), views = num(v.statistics.viewCount) ?? 0;
-    return { id: v.id, title: v.snippet.title, published: v.snippet.publishedAt, ageDays: Math.round(ageDays * 10) / 10, duration: dur, isShort: dur > 0 && dur <= 180, views, likes: num(v.statistics.likeCount), comments: num(v.statistics.commentCount), vph: Math.round((views / (ageDays * 24)) * 10) / 10, thumb: bestThumb(v.snippet.thumbnails), tags: v.snippet.tags || [], desc: (v.snippet.description || '').slice(0, 1500) };
+    return { id: v.id, title: v.snippet.title, published: v.snippet.publishedAt, ageDays: Math.round(ageDays * 10) / 10, duration: dur, isShort: shortByLength(dur, v.snippet.publishedAt), views, likes: num(v.statistics.likeCount), comments: num(v.statistics.commentCount), vph: Math.round((views / (ageDays * 24)) * 10) / 10, thumb: bestThumb(v.snippet.thumbnails), tags: v.snippet.tags || [], desc: (v.snippet.description || '').slice(0, 1500) };
   });
   return { ok: true, id, q, videos };
 }
@@ -380,7 +387,7 @@ export async function analyzeVideo(raw, key, fetchFn = fetch) {
   const desc = v.snippet.description || '';
   const fromList = channel.videos.find((x) => x.id === v.id);
   const dur = seconds(v.contentDetails.duration);
-  const isShort = fromList ? fromList.isShort : dur > 0 && dur <= 180;
+  const isShort = fromList ? fromList.isShort : shortByLength(dur, v.snippet.publishedAt);
   const views = num(v.statistics.viewCount) ?? 0;
   const likes = num(v.statistics.likeCount);
   // Filled in below once the channel's other videos are known.
@@ -577,7 +584,7 @@ export async function findOutliers(opts, key, fetchFn = fetch) {
       published: v.snippet.publishedAt,
       ageDays: Math.round(ageDays * 10) / 10,
       duration: dur,
-      isShort: dur > 0 && dur <= 180, // Shorts can be up to 3 minutes
+      isShort: shortByLength(dur, v.snippet.publishedAt), // Shorts: up to 60 s from 2020, up to 3 minutes from late 2024
       views,
       likes: num(v.statistics.likeCount),
       viewsPerDay: Math.round(views / ageDays),
@@ -588,8 +595,8 @@ export async function findOutliers(opts, key, fetchFn = fetch) {
       ...(trendCountries ? { countries: trendCountries[v.id] || 1 } : {}),
     };
   });
-  if (format === 'long') results = results.filter((r) => r.duration > 180);
-  if (format === 'short') results = results.filter((r) => r.duration > 0 && r.duration <= 180);
+  if (format === 'long') results = results.filter((r) => !r.isShort);
+  if (format === 'short') results = results.filter((r) => r.isShort);
   const minScore = Number(opts.min) || 0;
   // With a minimum picked, videos whose channel average is unknown can't be shown as meeting it.
   results = results.filter((r) => (minScore ? r.score != null && r.score >= minScore : true));

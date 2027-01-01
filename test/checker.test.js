@@ -474,3 +474,12 @@ test('visitor limits: off by default; when on, counts checks per visitor and sto
     assert.equal(free.status, 200, 'free things are never limited');
   } finally { delete globalThis.caches; }
 });
+
+test('Shorts by length only count from when Shorts existed (60 s from Sept 2020, 3 minutes from Oct 2024)', async () => {
+  const { shortByLength } = await import('../src/yt.js');
+  assert.equal(shortByLength(19, '2005-04-24T03:31:52Z'), false, 'Me at the zoo is not a Short');
+  assert.equal(shortByLength(45, '2021-06-01T00:00:00Z'), true);
+  assert.equal(shortByLength(120, '2022-06-01T00:00:00Z'), false, '2 minutes was too long for a Short in 2022');
+  assert.equal(shortByLength(120, '2025-03-01T00:00:00Z'), true);
+  assert.equal(shortByLength(200, '2025-03-01T00:00:00Z'), false);
+});

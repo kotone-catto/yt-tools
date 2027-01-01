@@ -893,7 +893,7 @@ html[data-badges=search] .cs-list .tbadge,html[data-badges=search] .oc .tbadge{d
 @media(max-width:600px){.ly-player{grid-template-columns:1fr}.ly-shift input{flex:1}}
 .tr-opts label[hidden]{display:none!important}
 .ly-style{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;margin:8px 0 4px}.ly-style>span:first-child{font-size:13px;font-weight:600;color:var(--mute)}.ly-style .seg{margin:0}.ly-style .muted{font-size:13px}
-.ly-w{transition:color .1s}.ly-lines li.now .ly-txt .ly-w{font-weight:500;color:var(--ink)}.ly-lines li .ly-w.sung{color:var(--accent)}.ly-lines li .ly-w.on{color:#fff;background:var(--accent);border-radius:5px;padding:0 3px;font-weight:700}
+.ly-w{transition:color .1s}.ly-lines li.now .ly-txt .ly-w{font-weight:500;color:var(--ink)}.ly-lines li.now .ly-txt .ly-w.sung{color:var(--accent)}.ly-lines li.now .ly-txt .ly-w.on{color:#fff;background:var(--accent);border-radius:5px;padding:0 3px;font-weight:700}
 .tr-lyrics[hidden]{display:none!important}
 /* Transcript "What's in it" as two buttons; drop-down lists follow the light/dark theme everywhere */
 select option{background-color:light-dark(#ffffff,#1e1e24);color:light-dark(#1d1d1f,#f5f5f7)}
@@ -909,3 +909,4 @@ select option:checked{background-color:var(--accent);color:#fff}
 .ly-lines li:has(.ly-lc){grid-template-columns:auto auto auto auto minmax(0,1fr)}.ly-lc{width:26px;height:24px;min-height:0;padding:1px;border-radius:6px;cursor:pointer}
 .ly-ruby{display:block;font-size:12px}.ly-warn{color:#b26b00}:root[data-theme=dark] .ly-warn{color:#ffb547}@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .ly-warn{color:#ffb547}}
 .tr-opts label.tr-words[hidden]{display:none!important}
+.ov-prev{position:relative;height:var(--ovh,200px)}.ov-prev iframe{position:absolute;left:0;top:0;transform-origin:0 0}

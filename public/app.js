@@ -1084,10 +1084,14 @@ async function channelOutliers(link) {
       const base = near.length >= 3 ? median(near) : null;
       return { ...v, base, score: base ? Math.round((v.views / base) * 10) / 10 : null };
     });
-    const results = scored.filter((v) => (!days || v.ageDays <= days) && (fmt === 'any' || (fmt === 'short' ? v.isShort : !v.isShort)) && (min ? v.score != null && v.score >= min : true))
+    const pick = (days) => scored.filter((v) => (!days || v.ageDays <= days) && (fmt === 'any' || (fmt === 'short' ? v.isShort : !v.isShort)) && (min ? v.score != null && v.score >= min : true))
       .sort((a, b) => (b.score ?? -1) - (a.score ?? -1))
       .map((v) => ({ ...v, channel: { id: d.channel.id, name: d.channel.name, subscribers: d.channel.subscribers, avgViews: v.base }, usualLabel: v.base ? `their usual around then: ${compact(v.base)}` : 'too few nearby uploads to compare' }));
-    const label = { '7d': 'the last 7 days', '10d': 'the last 10 days', '20d': 'the last 20 days', '30d': 'the last 30 days', '90d': 'the last 90 days', '1y': 'the last year' }[$('o-period').value] || 'all time';
+    // a quiet channel may have nothing in the chosen period: widen it rather than show an empty page
+    const LABEL = { 7: 'the last 7 days', 10: 'the last 10 days', 20: 'the last 20 days', 30: 'the last 30 days', 90: 'the last 90 days', 365: 'the last year' };
+    let used = days, results = pick(days);
+    for (const wider of [90, 365, null]) { if (results.length || !used) break; if (wider === null || wider > used) { used = wider; results = pick(wider); } }
+    const label = (used ? LABEL[used] : 'all time') + (used !== days ? ` (nothing in ${LABEL[days]}, so the period was widened)` : '');
     const intro = `<p class="muted">${esc(d.channel.name)}’s uploads from ${label}, each compared with their nearby uploads of the same kind${d.complete ? '' : ` · searched the newest ${d.videos.length} of ${full(d.total)} uploads`}. <button type="button" class="copy o-chk" data-o-check="${esc(d.channel.url)}">Check this channel</button></p>`;
     renderOutliers({ ...d, query: '', results }, `Outliers on ${esc(d.channel.name)}`, intro);
   });
@@ -1932,6 +1936,12 @@ function setupCounter(card) {
     card.querySelector('.ov-url').value = url;
     const frame = card.querySelector('iframe');
     if (frame.src !== url + '&preview=1') frame.src = url + '&preview=1';
+    // show the whole 900×250 overlay, scaled down to fit the preview box (like it will look in OBS)
+    if (!frame.dataset.fit) {
+      frame.dataset.fit = '1';
+      const fit = () => { const box = frame.parentElement, sc = Math.min(1, box.clientWidth / 900); frame.style.width = '900px'; frame.style.height = '250px'; frame.style.transform = `scale(${sc})`; box.style.setProperty('--ovh', 250 * sc + 'px'); };
+      fit(); if (window.ResizeObserver) new ResizeObserver(fit).observe(frame.parentElement);
+    }
     drawGoal();
   }
 
@@ -2404,15 +2414,19 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     const src = off.createBufferSource(); src.buffer = audio;
     if (k === 'hiband') { const hp = off.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 3900; hp.Q.value = 0.7; const hp2 = off.createBiquadFilter(); hp2.type = 'highpass'; hp2.frequency.value = 3900; hp2.Q.value = 0.7; src.connect(hp); hp.connect(hp2); hp2.connect(off.destination); } // only the sound above ~4 kHz, for detection
     else if (k === 'song' || k === 'noisy') {
-      // Vocal focus for songs and loud backgrounds: cut the bass and drums that mask voices, keep the voice band, and even out
-      // loud and quiet parts so soft singing and whispers come up to a level Whisper can hear.
+      // Vocal focus for songs and loud backgrounds: cut the bass and drums that mask voices and lift the voice band.
+      // Transcribe page: no squashing (it raised the music with the voice, and louder audio transcribed worse).
       const hp = off.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 120; hp.Q.value = 0.7;
       const hp2 = off.createBiquadFilter(); hp2.type = 'highpass'; hp2.frequency.value = 120; hp2.Q.value = 0.7;
       const lp = off.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 7000; lp.Q.value = 0.7;
       const presence = off.createBiquadFilter(); presence.type = 'peaking'; presence.frequency.value = 2500; presence.Q.value = 0.9; presence.gain.value = 4;
-      const comp = off.createDynamicsCompressor(); comp.threshold.value = -38; comp.knee.value = 12; comp.ratio.value = 6; comp.attack.value = 0.005; comp.release.value = 0.2;
-      const gain = off.createGain(); gain.gain.value = 2.2;
-      src.connect(hp); hp.connect(hp2); hp2.connect(presence); presence.connect(lp); lp.connect(comp); comp.connect(gain); gain.connect(off.destination);
+      if (k === 'song') {
+        // Lyrics sync: also even out loud and quiet parts. Tested on 60+ songs (held notes, soft lines), this placed lines
+        // best here, even though plain transcription (Transcribe page) did better without it.
+        const comp = off.createDynamicsCompressor(); comp.threshold.value = -38; comp.knee.value = 12; comp.ratio.value = 6; comp.attack.value = 0.005; comp.release.value = 0.2;
+        const gain = off.createGain(); gain.gain.value = 2.2;
+        src.connect(hp); hp.connect(hp2); hp2.connect(presence); presence.connect(lp); lp.connect(comp); comp.connect(gain); gain.connect(off.destination);
+      } else { src.connect(hp); hp.connect(hp2); hp2.connect(presence); presence.connect(lp); lp.connect(off.destination); }
     } else if (k === 'quiet' || k === 'phone') {
       // Lift soft or uneven speech: even out the level and bring quiet parts up (phone audio also loses its rumble).
       const hp = off.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = k === 'phone' ? 150 : 80;
@@ -2457,7 +2471,8 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
       if (k === 'auto') { const plain = await render(audio, 'talk'); k = detectKind(plain, await render(audio, 'hiband'), rate); detected = k; data = k === 'talk' ? plain : await render(audio, k); }
       else data = await render(audio, k);
       plainData = k === 'song' ? await render(audio, 'talk') : data; // untouched levels, for spotting long notes
-      if (k !== 'talk' && k !== 'interview' && k !== 'lesson') { let peak = 0; for (let i = 0; i < data.length; i += 4) peak = Math.max(peak, Math.abs(data[i])); if (peak > 0.99) { const g = 0.98 / peak; for (let i = 0; i < data.length; i++) data[i] *= g; } } // no clipping
+      // keep the original level (the transcriber did worse on audio made louder); only turn it down if it would clip
+      if (k !== 'talk' && k !== 'interview' && k !== 'lesson') { let peak = 0; for (let i = 0; i < data.length; i += 2) peak = Math.max(peak, Math.abs(data[i])); if (peak > 0.98) { const g = 0.98 / peak; for (let i = 0; i < data.length; i++) data[i] *= g; } }
     } catch { status('<p class="err">Couldn’t read any sound from that file. Try an MP4, MOV, WebM, MP3, M4A or WAV file.</p>'); return; }
     const secs = data.length / rate, mins = secs / 60;
     if (mins > 120) { status('<p class="err">That’s over 2 hours of audio, more than the daily free allowance. Try a shorter file.</p>'); return; }
