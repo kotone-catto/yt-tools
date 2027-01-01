@@ -2604,6 +2604,22 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
       for (let k = 0; k < nk; k++) l.words[k].t = P + ((nextT - P) * k) / nk;
       l.start = l.words[0].t;
     });
+    // When the words can't be matched (a language the transcriber writes in the wrong letters, or garbles), its timing of
+    // where the singer starts each phrase is still right: place lines at the phrase starts.
+    const lineIdx = parsed.map((_, li) => L.map((x, i) => (x.li === li ? i : -1)).filter((i) => i >= 0));
+    const spread = (l, t0, t1) => { const n = l.words.length; l.words.forEach((w, k) => { w.t = t0 + ((Math.max(t0 + 0.3 * n, t1) - t0) * k) / n; delete w.e; }); l.start = t0; };
+    const gaps = heard.slice(1).map((h, k) => ({ t: h.s, size: h.s - heard[k].e }));
+    if (ok.length / Math.max(1, L.length) < 0.4 && heard.length && gaps.length >= lines.length - 1) {
+      const starts = [heard[0].s, ...gaps.sort((x, y) => y.size - x.size).slice(0, lines.length - 1).map((g) => g.t).sort((x, y) => x - y)];
+      lines.forEach((l, li) => { const next = starts[li + 1] ?? heard[heard.length - 1].e; const lastHeard = heard.filter((h) => h.s >= starts[li] && h.s < next).pop(); spread(l, starts[li], lastHeard ? lastHeard.e : next - 0.2); });
+    } else {
+      lines.forEach((l, li) => {
+        if (lineIdx[li].some((gi) => anchored.has(gi))) return; // has a placed word: keep
+        const prevEnd = li ? Math.max(...lines[li - 1].words.map((w) => w.e ?? w.t)) : 0, nextStart = lines[li + 1]?.start ?? secs;
+        const P = phrase.find((t) => t > prevEnd + 0.2 && t < nextStart - 0.3);
+        if (P != null) { const lastHeard = heard.filter((h) => h.s >= P && h.s < nextStart).pop(); spread(l, P, lastHeard ? lastHeard.e : nextStart - 0.2); }
+      });
+    }
     // a furigana group keeps one time (its first character's) so it lights up as a whole
     lines.forEach((l) => l.words.forEach((w, k) => { if (w.gid && !w.rd) w.t = l.words[k - 1].t; }));
     // a line ends when its last word does (held notes included), or 2 s after it starts if that's unknown; never past the next line
