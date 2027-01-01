@@ -2332,7 +2332,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
 // The browser decodes the file's sound, turns it into small 16 kHz mono pieces of about 30 seconds (cut at
 // quiet moments so words aren't split), and the site's server transcribes each piece with Whisper.
 {
-  let run = 0, result = null, fileBase = 'transcript', fileUrl = null, lastDetected = null, lastUnsure = false;
+  let run = 0, result = null, fileBase = 'transcript', fileUrl = null, lastDetected = null, lastUnsure = false, lastSkipped = 0;
   // Sync lyrics: optional song title and artist, for LRC headers, file names and the transcriber's hint
   const songInfo = () => ({ title: $('tr-title').value.trim(), artist: $('tr-artist').value.trim() });
   const lrcHead = () => { const { title, artist } = result?.ly ? songInfo() : {}; return [`[ti:${title || fileBase.replace(/[-_]+/g, ' ')}]`, ...(artist ? [`[ar:${artist}]`] : []), '[by:YT Tools lyrics sync]']; };
@@ -2454,8 +2454,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
   }
   async function go(file) {
     if (!file) return;
-    // section labels copied from lyric sites ([Verse 1], [Chorus: Name]) aren't sung: skip them (furigana [漢字|かんじ] stays)
-    const lyricLines = lyricsTask() ? $('tr-lyrics').value.split('\n').map((l) => l.trim()).filter((l) => l && !/^[\[［][^\]］|｜\/]*[\]］]$/.test(l)) : null;
+    const cleaned = lyricsTask() ? cleanLyrics($('tr-lyrics').value) : null, lyricLines = cleaned ? cleaned.lines : null; lastSkipped = cleaned?.skipped || 0;
     if (lyricLines && !lyricLines.length) { out.innerHTML = '<p class="err">Paste the song’s lyrics first, one lyric line per line.</p>'; $('tr-lyrics').focus(); return; }
     if (fileUrl) URL.revokeObjectURL(fileUrl); fileUrl = URL.createObjectURL(file);
     const lyricLang = lyricLines ? langFromText(lyricLines.join(' ')) : null;
@@ -2534,6 +2533,12 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
   // so they can be matched and karaoke-timed character by character. Furigana: [漢字|かんじ] or 漢字《かんじ》.
   const NOSPACE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
   let gidSeq = 0;
+  // Keep only what's sung: section labels ([Verse 1], [Chorus: Name]) are left out (furigana [漢字|かんじ] stays).
+  function cleanLyrics(text) {
+    const lines = text.replace(/\r/g, '').split('\n').map((l) => l.trim()).filter(Boolean);
+    const out = lines.filter((l) => !/^[\[［][^\]］|｜\/]*[\]］]$/.test(l));
+    return { lines: out, skipped: lines.length - out.length };
+  }
   function parseLyricLine(raw) {
     const segs = []; const re = /[\[［]([^\]］|｜\/]+)[|｜\/]([^\]］]+)[\]］]|[｜|]?(\p{Script=Han}+)《([^》]+)》/gu; let last = 0, m;
     while ((m = re.exec(raw))) { if (m.index > last) segs.push({ text: raw.slice(last, m.index) }); segs.push({ text: m[1] || m[3], rd: (m[2] || m[4]).trim() }); last = re.lastIndex; }
@@ -2544,7 +2549,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
       sg.text.split(/(\s+)/).forEach((part) => {
         if (!part) return; if (/^\s+$/.test(part)) { gap = true; return; }
         let first = true;
-        for (const chunk of part.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]|[^\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]+/gu) || []) { toks.push({ w: chunk, sp: first && gap && toks.length > 0 }); first = false; }
+        for (const chunk of part.split(/(?<=\p{L}-)(?=\p{L})/u).flatMap((seg) => seg.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]|[^\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]+/gu) || [])) { toks.push({ w: chunk, sp: first && gap && toks.length > 0 }); first = false; }
         gap = false;
       });
     });
@@ -2644,7 +2649,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     result = { segs: [], lang, ly: { lines, shift: 0, matched, style: lyPick } };
     syncSegs();
     const q = matched >= 0.75 ? ['good', 'Great match'] : matched >= 0.45 ? ['fair', 'Good match, worth a quick check'] : ['poor', 'Hard to hear the lyrics clearly; check the times'];
-    out.innerHTML = `<p class="tr-sum"><span class="pill ${q[0] === 'good' ? 'monetized' : q[0] === 'fair' ? 'likely' : 'unlikely'}">${q[1]}</span> <span class="muted">${Math.round(matched * 100)}% of your lyrics’ words were heard and placed exactly; the rest sit between them. Play it and fix anything that’s off.</span></p>
+    out.innerHTML = `<p class="tr-sum"><span class="pill ${q[0] === 'good' ? 'monetized' : q[0] === 'fair' ? 'likely' : 'unlikely'}">${q[1]}</span> <span class="muted">${Math.round(matched * 100)}% of your lyrics’ words were heard and placed exactly; the rest sit between them. Play it and fix anything that’s off.${lastSkipped ? ` Left out ${lastSkipped} section label${lastSkipped === 1 ? '' : 's'} like [Chorus].` : ''}</span></p>
       <div class="ly-player"><audio id="ly-audio" controls preload="auto" src="${fileUrl}"></audio>
         <label class="ly-shift">Move all lines <input type="range" id="ly-shift" min="-2" max="2" step="0.05" value="0"><b id="ly-shift-v">0.00 s</b></label></div>
       <div class="ly-style"><span>Timing</span><div class="seg mini" id="ly-style" role="group" aria-label="Line by line or word by word"><button type="button" data-ly-style="line" class="on">Line by line</button><button type="button" data-ly-style="word">Word by word</button></div><span class="muted" id="ly-style-note">Each line lights up when it’s sung; downloads have one entry per line.</span></div>
