@@ -2457,7 +2457,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     const cleaned = lyricsTask() ? cleanLyrics($('tr-lyrics').value) : null, lyricLines = cleaned ? cleaned.lines : null; lastSkipped = cleaned?.skipped || 0;
     if (lyricLines && !lyricLines.length) { out.innerHTML = '<p class="err">Paste the song’s lyrics first, one lyric line per line.</p>'; $('tr-lyrics').focus(); return; }
     if (fileUrl) URL.revokeObjectURL(fileUrl); fileUrl = URL.createObjectURL(file);
-    const lyricLang = lyricLines ? langFromText(lyricLines.join(' ')) : null;
+    const lyricLang = lyricLines ? langFromText(lyricLines.join(' ')) : null, lyricsPlain = lyricLines ? fold(lyricLines.join(' ')).replace(/[^\p{L}\p{N}' ]+/gu, ' ').replace(/\s+/g, ' ') : '';
     const lyricWords = lyricLines ? lyricLines.flatMap((l, i) => parseLyricLine(l).toks.map((t, k) => (k === 0 && i ? { ...t, sp: true } : t))) : null, heard = [];
     let detected = null; lastUnsure = false; const me = ++run; result = null; fileBase = file.name.replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').slice(0, 60) || 'transcript';
     const status = (html) => { if (me === run) out.innerHTML = html; };
@@ -2495,7 +2495,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
           const qs = new URLSearchParams({ mode: detected || kind(), ...(useLang ? { lang: useLang } : {}), ...($('tr-translate').checked ? { task: 'translate' } : {}), ...(words || prev ? { prompt: [words, prev].filter(Boolean).join('. ') } : {}) });
           const res = await fetch('/api/transcribe?' + qs, { method: 'POST', body: blob, headers: { 'content-type': 'audio/wav' } });
           const j = await res.json().catch(() => ({}));
-          if (j.ok) r = j; else if (j.code === 'ai-quota' || j.code === 'visitor-limit' || tries) { status(`<p class="err">${esc(j.error || 'The transcription service didn’t answer.')}</p>${segs.length ? '<p class="muted">Here’s what was done before it stopped:</p>' : ''}`); if (lyricLines && heard.length) { const err = out.innerHTML; finishLyrics(lyricLines, heard, [...langs].join(','), secs); out.insertAdjacentHTML('afterbegin', err); return; } if (segs.length) finish(segs, text, [...langs].join(','), true); return; }
+          if (j.ok) r = j; else if (j.code === 'ai-quota' || j.code === 'visitor-limit' || tries) { status(`<p class="err">${esc(j.error || 'The transcription service didn’t answer.')}</p>${segs.length ? '<p class="muted">Here’s what was done before it stopped:</p>' : ''}`); if (lyricLines && heard.length) { const err = out.innerHTML; finishLyrics(lyricLines, heard, [...langs].join(','), secs, voiceRises(plainData || data, rate)); out.insertAdjacentHTML('afterbegin', err); return; } if (segs.length) finish(segs, text, [...langs].join(','), true); return; }
         } catch { if (tries) { status('<p class="err">Couldn’t reach the site. Check your connection and try again.</p>'); return; } }
       }
       // keep the language for the rest once a piece has enough words to be sure (an intro with a few unclear words can be misread)
@@ -2506,20 +2506,24 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
       if (!lang && enough && prob >= 0.7) lang = r.language;
       if (r.language) langs.add(r.language);
       const spans = r.segments.flatMap((x) => (x.words || []).map((w) => [w[1] + off, w[2] + off]));
-      r.segments.forEach((x) => { if (x.words) x.words = x.words.map((w) => { const f = fixStart(w[0], w[1], w[2]); return [w[0], f !== w[1] && song() && sungThrough(plainData, rate, w[1] + off, f + off, spans) ? w[1] : f, w[2]]; }); });
+      r.segments.forEach((x) => { if (x.words) x.words = x.words.map((w) => { const f = fixStart(w[0], w[1], w[2]); return [w[0], f !== w[1] && song() && sungThrough(plainData, rate, w[1] + off, f + off, spans) ? w[1] : f, w[2], f]; }); });
       if (r.segments.length) r.segments.forEach((x) => (x.words?.length ? lines(x.words, off) : [{ start: x.start + off, end: x.end + off, text: x.text.trim() }]).forEach((l) => segs.push(l)));
       else if (r.text.trim()) segs.push({ start: off, end: cp[k + 1] / rate, text: r.text.trim() });
       text.push(r.text.trim());
       // Over music the transcriber sometimes repeats words it just heard (often starting at exactly 0 s of a piece), or
       // leaves near-zero-length words: leave those out of the lyric matching.
       const recent = heard.slice(-12).map((h) => norm(h.w));
-      r.segments.forEach((x) => (x.words || []).forEach((w, k) => {
+      // Lines the transcriber makes up over music with no words (its well-known filler), unless the lyrics really have them.
+      const filler = (t) => { const n = fold(t).replace(/[^\p{L}\p{N}' ]+/gu, ' ').replace(/\s+/g, ' ').trim(); return FILLER.some((f) => n === f || (n.startsWith(f) && n.length < f.length + 12)) && !lyricsPlain.includes(n); };
+      r.segments.filter((x) => !(lyricLines && filler(x.text || ''))).forEach((x) => (x.words || []).forEach((w, k) => {
         const word = w[0].trim(), tooShort = w[2] - w[1] < 0.05, echo = w[1] < 0.05 && k === 0 && recent.includes(norm(word));
-        if (word && !tooShort && !echo) heard.push({ w: word, s: w[1] + off, e: w[2] + off });
+        // a loop: the same word again at (nearly) the same moment as the one before can't really be sung
+        const last = heard[heard.length - 1], stacked = last && norm(last.w) === norm(word) && Math.abs(w[1] + off - last.s) < 0.12;
+        if (word && !tooShort && !echo && !stacked) heard.push({ w: word, s: w[1] + off, e: w[2] + off, sf: (w[3] ?? w[1]) + off });
       }));
     }
     lastDetected = detected;
-    if (lyricLines) return finishLyrics(lyricLines, heard, [...langs].join(','), secs);
+    if (lyricLines) return finishLyrics(lyricLines, heard, [...langs].join(','), secs, voiceRises(plainData || data, rate));
     // Unsure? Say so: low confidence, or the same short line over and over (what the transcriber writes when it can't make out the audio).
     const sentences = text.join(' ').split(/[.!?。！？]+/).map((x) => x.trim().toLowerCase()).filter(Boolean), rep = {};
     sentences.forEach((x) => { if (x.length < 40) rep[x] = (rep[x] || 0) + 1; });
@@ -2533,6 +2537,7 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
   // so they can be matched and karaoke-timed character by character. Furigana: [漢字|かんじ] or 漢字《かんじ》.
   const NOSPACE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
   let gidSeq = 0;
+  const FILLER = ["we'll be right back", 'we will be right back', 'thank you', 'thank you for watching', 'thanks for watching', 'thank you so much for watching', 'please subscribe', 'subscribe to my channel', 'like and subscribe', "i'm sorry", 'subtitles by', 'subtitles by the amara org community', 'translated by', 'transcribed by', 'продолжение следует', 'спасибо за просмотр', 'ご視聴ありがとうございました', 'お疲れ様でした', '字幕由', '请不吝点赞 订阅 转发 打赏支持明镜与点点栏目', 'sous titrage', 'untertitel der amara org community', 'gracias por ver', 'obrigado por assistir', 'music', 'applause'];
   // Keep only what's sung: section labels ([Verse 1], [Chorus: Name]) are left out (furigana [漢字|かんじ] stays).
   function cleanLyrics(text) {
     const lines = text.replace(/\r/g, '').split('\n').map((l) => l.trim()).filter(Boolean);
@@ -2572,17 +2577,30 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     // Devanagari are shared (and songs often mix e.g. Spanish and English), so those stay open too
     return groups[0][0] || 'open';
   }
+  // a lyric token that is a stutter fragment (ba- in back-back-ba-ba) is marked so it can match a heard 'back'
+  // every part of a hyphenated stutter (back-back-ba-ba-b) is marked; so is a heard piece the transcriber wrote as '-back'
+  const lnorm = (t, i, all) => norm(t.w) + (/\p{L}-$/u.test(t.w) || (i > 0 && !t.sp && /\p{L}-$/u.test(all[i - 1].w)) ? '~' : '');
+  const hnorm = (h) => norm(h.w) + (/^-\p{L}/u.test(h.w) ? '~' : '');
   const norm = (w) => fold(w).replace(/[^\p{L}\p{N}']+/gu, '').replace(/'/g, '');
   const lev = (a, b) => { if (Math.abs(a.length - b.length) > 2) return 9; const d = Array.from({ length: b.length + 1 }, (_, j) => j); for (let i = 1; i <= a.length; i++) { let p = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, p + (a[i - 1] === b[j - 1] ? 0 : 1)); p = t; } } return d[b.length]; };
-  const sim = (a, b) => (!a || !b ? -1 : a === b ? 2 : (a.length > 3 && b.length > 3 && (a.startsWith(b) || b.startsWith(a) || lev(a, b) <= 1)) || (a.length > 5 && lev(a, b) <= 2) ? 1 : -1);
+  const sim = (a, b) => {
+    const af = a?.endsWith('~'), bf = b?.endsWith('~'), x = af ? a.slice(0, -1) : a, y = bf ? b.slice(0, -1) : b;
+    if (bf && !af) return -1; // a heard stutter piece only matches a stutter piece in the lyrics
+    if (af) return x && y && (y === x || y.startsWith(x)) ? (bf ? 2 : 1) : -1; // ba- / b- match a heard 'back'
+    return simW(x, y);
+  };
+  const simW = (a, b) => (!a || !b ? -1 : a === b ? 2 : (a.length > 3 && b.length > 3 && (a.startsWith(b) || b.startsWith(a) || lev(a, b) <= 1)) || (a.length > 5 && lev(a, b) <= 2) ? 1 : -1);
   // Global alignment (Needleman–Wunsch): returns, for each lyric word, the index of the heard word it matches (or -1).
   function align(L, R) {
     // whole-number scores (x10) so equal paths tie exactly; on a tie a lyric word takes the EARLIER heard word
     // (a phrase the transcriber repeated, or hallucinated over music, doesn't pull the lyrics later)
-    const n = L.length, m = R.length, W = m + 1, S = new Int32Array((n + 1) * W), D = new Uint8Array((n + 1) * W), gap = -4;
+    // a match also earns a tiny bonus that is bigger for earlier lyric words (at most 1/40 of a gap): it never changes a real
+    // decision, but between equal choices heard words go to the EARLIEST lyric words that fit (when only some of a run of
+    // repeated lines, or of a stutter, were heard, it's the first ones)
+    const n = L.length, m = R.length, W = m + 1, S = new Int32Array((n + 1) * W), D = new Uint8Array((n + 1) * W), gap = -4000;
     for (let i = 1; i <= n; i++) { S[i * W] = i * gap; D[i * W] = 2; } for (let j = 1; j <= m; j++) { S[j] = j * gap; D[j] = 3; }
     for (let i = 1; i <= n; i++) for (let j = 1; j <= m; j++) {
-      const d = S[(i - 1) * W + j - 1] + sim(L[i - 1], R[j - 1]) * 10, u = S[(i - 1) * W + j] + gap, l = S[i * W + j - 1] + gap;
+      const sc = sim(L[i - 1], R[j - 1]), d = S[(i - 1) * W + j - 1] + sc * 10000 + (sc > 0 ? Math.floor((100 * (n - i)) / n) : 0), u = S[(i - 1) * W + j] + gap, l = S[i * W + j - 1] + gap;
       if (l >= d && l >= u) { S[i * W + j] = l; D[i * W + j] = 3; } else if (d >= u) { S[i * W + j] = d; D[i * W + j] = 1; } else { S[i * W + j] = u; D[i * W + j] = 2; }
     }
     const match = new Int32Array(n).fill(-1); let i = n, j = m;
@@ -2592,14 +2610,44 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
   // How far into the lyrics the song has got so far (for the next piece's prompt).
   function lyricPos(lyricWords, heard) {
     if (!heard.length) return 0;
-    const m = align(lyricWords.map((t) => norm(t.w)), expandHeard(heard).map((x) => norm(x.w)));
+    const m = align(lyricWords.map(lnorm), expandHeard(heard).map(hnorm));
     let last = -1; m.forEach((j, i) => { if (j >= 0) last = i; }); return last + 1;
   }
-  function finishLyrics(lyricLines, heard, lang, secs) {
+  // How sharply the voice range (300–3400 Hz) rises, every 10 ms: where a singer comes in. A small FFT per frame.
+  function voiceRises(d, rate) {
+    const N = 512, hop = Math.round(rate / 100), bins = [Math.round((300 * N) / rate), Math.round((3400 * N) / rate)], frames = Math.max(0, Math.floor((d.length - N) / hop));
+    const win = new Float32Array(N).map((_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (N - 1)));
+    const re = new Float32Array(N), im = new Float32Array(N), prev = new Float32Array(bins[1] - bins[0] + 1), flux = new Float32Array(frames);
+    const rev = new Uint16Array(N); for (let i = 0, b = Math.log2(N); i < N; i++) { let x = i, y = 0; for (let k = 0; k < b; k++) { y = (y << 1) | (x & 1); x >>= 1; } rev[i] = y; }
+    for (let f = 0; f < frames; f++) {
+      for (let i = 0; i < N; i++) { re[rev[i]] = d[f * hop + i] * win[i]; im[rev[i]] = 0; }
+      for (let size = 2; size <= N; size <<= 1) { const h = size >> 1, a = (-2 * Math.PI) / size; for (let st = 0; st < N; st += size) for (let k = 0; k < h; k++) { const c = Math.cos(a * k), sn = Math.sin(a * k), i2 = st + k + h, tr = re[i2] * c - im[i2] * sn, ti = re[i2] * sn + im[i2] * c; re[i2] = re[st + k] - tr; im[i2] = im[st + k] - ti; re[st + k] += tr; im[st + k] += ti; } }
+      let sum = 0; for (let b = bins[0]; b <= bins[1]; b++) { const m = Math.log1p(Math.hypot(re[b], im[b]) * 10), dd = m - prev[b - bins[0]]; if (dd > 0 && f) sum += dd; prev[b - bins[0]] = m; }
+      flux[f] = sum;
+    }
+    return { flux, hop: hop / rate };
+  }
+  function finishLyrics(lyricLines, heard, lang, secs, rises) {
     const parsed = lyricLines.map(parseLyricLine), L = []; parsed.forEach((pl, li) => pl.toks.forEach((t) => L.push({ ...t, li })));
     heard = expandHeard(heard);
-    const match = align(L.map((x) => norm(x.w)), heard.map((x) => norm(x.w)));
-    const anchors = []; match.forEach((j, i) => { if (j >= 0) anchors.push([i, heard[j].s]); });
+    const match = align(L.map(lnorm), heard.map(hnorm));
+    // A line's first word stretched back over the gap before it is a stretched start, not a long note (held notes come at
+    // line ends, or on sounds like oh, ooh, yeah): use the trimmed start for it.
+    const HELD = /^(o+h*|a+h*|o+|u+h*|e+h*|y+e+a*h*|woa*h+|whoa+|la+|na+|da+|m+|hm+|hey+|ay+|baby)$/;
+    const firstOfLine = L.map((x, i) => i === 0 || L[i - 1].li !== x.li);
+    // (only a clearly impossible stretch: fast singing really does give a short word 0.5–0.8 s)
+    const tOf = (i, j) => (firstOfLine[i] && !HELD.test(norm(L[i].w)) && heard[j].e - heard[j].s > 1.2 ? Math.max(heard[j].s, heard[j].sf) : heard[j].s);
+    const anchors = []; match.forEach((j, i) => { if (j >= 0) anchors.push([i, tOf(i, j)]); });
+    // Misheard words still tell the time: between two placed words, lyric words that weren't matched take the times of the
+    // heard words that weren't matched there ("It's" sung, "That's" heard), in order.
+    const pairs = [[-1, -1], ...match.map((j, i) => [i, j]).filter((x) => x[1] >= 0), [L.length, heard.length]];
+    const misheard = [];
+    for (let k = 0; k + 1 < pairs.length; k++) {
+      const [i0, j0] = pairs[k], [i1, j1] = pairs[k + 1], nl = i1 - i0 - 1, nh = j1 - j0 - 1;
+      if (nl < 1 || nh < 1 || nl > 6 || nh > 6 || Math.abs(nl - nh) > 2 || heard[j1 - 1].s - heard[j0 + 1].s > 4) continue; // small, similar gaps only
+      for (let t = 0; t < nl; t++) misheard.push([i0 + 1 + t, tOf(i0 + 1 + t, j0 + 1 + Math.floor((t * nh) / nl))]);
+    }
+    const taken = new Set(anchors.map((a) => a[0])); misheard.forEach((a) => { if (!taken.has(a[0])) { taken.add(a[0]); anchors.push(a); } }); anchors.sort((a, b) => a[0] - b[0]);
     // keep anchors in time order (drop any that would make time run backwards)
     const ok = []; anchors.forEach((a) => { if (!ok.length || a[1] >= ok[ok.length - 1][1]) ok.push(a); });
     const timeOf = (i) => {
@@ -2629,23 +2677,57 @@ const TR_FORMATS = [['txt', 'Plain text (.txt)'], ['times', 'Text with times (.t
     // where the singer starts each phrase is still right: place lines at the phrase starts.
     const lineIdx = parsed.map((_, li) => L.map((x, i) => (x.li === li ? i : -1)).filter((i) => i >= 0));
     const spread = (l, t0, t1) => { const n = l.words.length; l.words.forEach((w, k) => { w.t = t0 + ((Math.max(t0 + 0.3 * n, t1) - t0) * k) / n; delete w.e; }); l.start = t0; };
-    const gaps = heard.slice(1).map((h, k) => ({ t: h.s, size: h.s - heard[k].e }));
-    if (ok.length / Math.max(1, L.length) < 0.4 && heard.length && gaps.length >= lines.length - 1) {
+    const gaps = heard.slice(1).map((h, k) => ({ t: h.s, size: h.s - heard[k].e })), spreadRun = new Set();
+    if (ok.filter((a) => match[a[0]] >= 0).length / Math.max(1, L.length) < 0.4 && heard.length && gaps.length >= lines.length - 1) {
       const starts = [heard[0].s, ...gaps.sort((x, y) => y.size - x.size).slice(0, lines.length - 1).map((g) => g.t).sort((x, y) => x - y)];
       lines.forEach((l, li) => { const next = starts[li + 1] ?? heard[heard.length - 1].e; const lastHeard = heard.filter((h) => h.s >= starts[li] && h.s < next).pop(); spread(l, starts[li], lastHeard ? lastHeard.e : next - 0.2); });
     } else {
+      // A run of lines the transcriber didn't hear (vocal chops, effects): spread them line by line across the time between the
+      // last heard line before and the first heard line after, each line keeping its words together; snap to a heard phrase
+      // start when one is close.
+      const heardLine = (li) => lineIdx[li].some((gi) => anchored.has(gi));
+      for (let li = 0; li < lines.length; li++) {
+        if (heardLine(li)) continue;
+        let z = li; while (z + 1 < lines.length && !heardLine(z + 1)) z++;
+        const n = z - li + 1, A = li ? Math.max(...lines[li - 1].words.map((w) => w.e ?? w.t)) + 0.3 : Math.max(0, (heard[0]?.s ?? 0) - 0.5), B = z + 1 < lines.length ? lines[z + 1].start - 0.2 : secs;
+        if (n >= 2 && B - A > n * 1.2) {
+          const slot = (B - A) / n;
+          for (let k = 0; k < n; k++) {
+            const l = lines[li + k]; let t0 = A + slot * k;
+            const P = phrase.find((t) => Math.abs(t - t0) < Math.min(1.5, slot / 2)); if (P != null) t0 = P;
+            spread(l, t0, t0 + Math.min(slot * 0.85, 0.4 * l.words.length + 0.3)); spreadRun.add(li + k);
+          }
+        }
+        li = z;
+      }
       lines.forEach((l, li) => {
-        if (lineIdx[li].some((gi) => anchored.has(gi))) return; // has a placed word: keep
+        if (lineIdx[li].some((gi) => anchored.has(gi)) || spreadRun.has(li)) return; // has a placed word (or was spread above): keep
         const prevEnd = li ? Math.max(...lines[li - 1].words.map((w) => w.e ?? w.t)) : 0, nextStart = lines[li + 1]?.start ?? secs;
         const P = phrase.find((t) => t > prevEnd + 0.2 && t < nextStart - 0.3);
         if (P != null) { const lastHeard = heard.filter((h) => h.s >= P && h.s < nextStart).pop(); spread(l, P, lastHeard ? lastHeard.e : nextStart - 0.2); }
+      });
+    }
+    // The transcriber often times a line a little after the singer comes in. For lines it heard, if the voice range has no
+    // clearly stronger rise a quarter-second or so earlier than at the line's start (drums rise everywhere), it starts there.
+    if (rises?.flux.length) {
+      const { flux, hop } = rises, at = (t) => Math.round(t / hop);
+      const peaks = (t, a, b, base) => { const o = []; for (let k = Math.max(1, at(t + a)); k < Math.min(flux.length - 1, at(t + b)); k++) if (flux[k] >= flux[k - 1] && flux[k] >= flux[k + 1] && flux[k] > 2 * base) o.push(k); return o; };
+      lines.forEach((l, li) => {
+        if (!anchored.has(lineIdx[li][0]) || spreadRun.has(li)) return; // only lines whose first word was really heard
+        const around = Array.from(flux.subarray(Math.max(0, at(l.start - 1)), at(l.start + 1))).sort((x, y) => x - y), base = around[Math.floor(around.length / 2)] || 0;
+        const early = peaks(l.start, -0.36, -0.12, base); if (!base || !early.length) return;
+        const k = early.reduce((x, y) => (flux[y] > flux[x] ? y : x)), here = Math.max(0, ...peaks(l.start, -0.05, 0.05, base).map((q) => flux[q]));
+        if (flux[k] <= 1.5 * here) return; // the rise at the line's own time is about as strong: keep it
+        const d = k * hop - l.start, prevEnd = li ? lines[li - 1].start + 0.1 : 0;
+        if (l.start + d <= prevEnd) return;
+        l.words.forEach((w) => { w.t += d; }); l.start += d;
       });
     }
     // a furigana group keeps one time (its first character's) so it lights up as a whole
     lines.forEach((l) => l.words.forEach((w, k) => { if (w.gid && !w.rd) w.t = l.words[k - 1].t; }));
     // a line ends when its last word does (held notes included), or 2 s after it starts if that's unknown; never past the next line
     lines.forEach((l, i) => { const nx = lines[i + 1], lw = l.words[l.words.length - 1], lastEnd = lw.e != null && lw.e > lw.t ? lw.e + 0.3 : lw.t + 2; l.end = Math.max(l.start + 0.5, Math.min(nx ? nx.start - 0.05 : secs, lastEnd)); });
-    const matched = ok.length / Math.max(1, L.length);
+    const matched = Math.min(1, ok.filter((a) => match[a[0]] >= 0).length / Math.max(1, L.length)); // words really heard (not the misheard ones)
     result = { segs: [], lang, ly: { lines, shift: 0, matched, style: lyPick } };
     syncSegs();
     const q = matched >= 0.75 ? ['good', 'Great match'] : matched >= 0.45 ? ['fair', 'Good match, worth a quick check'] : ['poor', 'Hard to hear the lyrics clearly; check the times'];
