@@ -3125,10 +3125,11 @@ route();
     draw();
   }
   const snd = { lock: true, verb: false, bass: false, d8: false, muffle: false, fade: false };
-  function opts() {
-    const xf = items.length > 1 ? +$('mx-xf').value : 0, speed = +$('mx-speed').value, pitch = snd.lock ? speed : +$('mx-pitch').value;
+  let fxStage = false; // the first mix is always the normal version; effects apply to the version made after it
+  function opts(withFx = fxStage) {
+    const xf = items.length > 1 ? +$('mx-xf').value : 0, speed = withFx ? +$('mx-speed').value : 1, pitch = withFx ? (snd.lock ? speed : +$('mx-pitch').value) : 1;
     return { xf, gap: xf || items.length < 2 ? 0 : +$('mx-gap').value, trim: $('mx-trim').checked, level: $('mx-level').checked, fmt: $('mx-fmt').value, bits: +$('mx-bits').value, rate: +$('mx-rate').value,
-      speed, pitch, vol: +$('mx-vol').value, verb: snd.verb ? 0.32 : 0, bass: snd.bass ? 8 : 0, d8: snd.d8, muffle: snd.muffle, fade: snd.fade };
+      speed, pitch, vol: withFx ? +$('mx-vol').value : 50, verb: withFx && snd.verb ? 0.32 : 0, bass: withFx && snd.bass ? 8 : 0, d8: withFx && snd.d8, muffle: withFx && snd.muffle, fade: withFx && snd.fade };
   }
   const fxOn = (o) => o.speed !== 1 || o.pitch !== 1 || o.bass || o.d8 || o.verb || o.muffle;
   const fxLabel = (o) => [o.speed > 1 && o.pitch > 1 ? 'Nightcore' : o.speed < 1 && o.pitch < 1 ? 'Slowed' : o.speed !== 1 ? (o.speed > 1 ? 'Sped Up' : 'Slowed') : o.pitch !== 1 ? (o.pitch > 1 ? 'Pitched Up' : 'Pitched Down') : '', o.verb && o.speed < 1 ? '+ Reverb' : o.verb ? 'Reverb' : '', o.bass ? 'Bass Boosted' : '', o.d8 ? '8D' : '', o.muffle ? 'Muffled' : ''].filter(Boolean).join(' ').replace(/^\+ /, '');
@@ -3185,7 +3186,7 @@ for(let n=0;n<o[0].length;n++){for(let c=0;c<o.length;c++)this.b[c][this.w]=(i[c
 if(Math.abs(r-1)<1e-3){for(let c=0;c<o.length;c++)o[c][n]=(i[c]||i[0])[n]}else{this.ph=(this.ph+(1-r)/W+1)%1;const p1=this.ph,p2=(p1+.5)%1,g1=Math.sin(Math.PI*p1)**2,g2=Math.sin(Math.PI*p2)**2;
 for(let c=0;c<o.length;c++){const b=this.b[c],rd=(d)=>{let x=this.w-d;x=((x%S)+S)%S;const a=Math.floor(x),f=x-a;return b[a]*(1-f)+b[(a+1)%S]*f};o[c][n]=rd(p1*W+2)*g1+rd(p2*W+2)*g2}}
 this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
-  let pv = null, pvItem = null;
+  let pv = null, pvItem = null, lastMix = null;
   async function previewGraph() {
     if (pv) return pv;
     const ctx = new (window.AudioContext || window.webkitAudioContext)(), el = new Audio(); el.crossOrigin = 'anonymous';
@@ -3205,7 +3206,7 @@ this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
     return pv;
   }
   function previewApply() {
-    if (!pv) return; const o = opts(), t = pv.ctx.currentTime;
+    if (!pv) return; const o = opts(true), t = pv.ctx.currentTime;
     pv.el.preservesPitch = pv.el.mozPreservesPitch = pv.el.webkitPreservesPitch = !snd.lock; // locked: pitch moves with speed
     pv.el.playbackRate = o.speed;
     if (pv.ps) pv.ps.parameters.get('ratio').setValueAtTime(snd.lock ? 1 : o.pitch, t);
@@ -3219,8 +3220,8 @@ this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
     if (pv) { pv.el.pause(); $('mx-play').innerHTML = ic('play'); if (pv.url) URL.revokeObjectURL(pv.url); pv.url = null; }
   }
   $('mx-play').addEventListener('click', async () => {
-    if (!items.length) return; const g = await previewGraph(); if (g.ctx.state === 'suspended') await g.ctx.resume();
-    if (!pvItem || !items.includes(pvItem)) previewSong(items[0]);
+    const g = await previewGraph(); if (g.ctx.state === 'suspended') await g.ctx.resume();
+    if (!pvItem) { if (!lastMix) return; previewSong({ title: 'your mix', file: lastMix }); }
     if (!g.url) { g.url = URL.createObjectURL(pvItem.file); g.el.src = g.url; }
     if (g.el.paused) { previewApply(); await g.el.play(); $('mx-play').innerHTML = ic('pause'); } else { g.el.pause(); $('mx-play').innerHTML = ic('play'); }
   });
@@ -3230,8 +3231,9 @@ this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
     $('mx-lock').innerHTML = ic(snd.lock ? 'lock' : 'unlock'); $('mx-lock').classList.toggle('on', snd.lock); $('mx-lock').setAttribute('aria-pressed', String(snd.lock));
     document.querySelectorAll('[data-mxt]').forEach((b) => { const on = !!snd[b.dataset.mxt]; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
     $('mx-soundnote').textContent = snd.lock ? 'Locked: speed and pitch move together (the classic Nightcore / slowed sound). Unlock the lock to change one without the other.' : 'Unlocked: speed changes keep the pitch, and pitch changes keep the speed.';
-    items.forEach((x) => { x.exact = null; }); previewApply(); if (items.length) draw();
+    previewApply(); soundButton();
   };
+  function soundButton() { const o = opts(true), b = $('mx-make-fx'); b.disabled = busy || !fxOn(o) && !o.fade && o.vol === 50; b.textContent = b.disabled ? 'Pick a sound first' : `Make the ${fxLabel(o) || 'new'} version`; }
   $('mx-sound').addEventListener('input', (e) => { if (e.target.id === 'mx-pitch' && snd.lock) { $('mx-speed').value = e.target.value; } showSound(); });
   $('mx-sound').addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b || b.id === 'mx-play') return;
@@ -3250,7 +3252,7 @@ this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
   }
   function chapters() {
     const st = starts(true), o = opts(), len = (x) => x.exact || (x.dur || 0) / o.speed; const total = items.reduce((a, x, i) => a + len(x) - (i ? Math.min(o.xf, len(x) / 3) : 0) + (i ? o.gap : 0), 0);
-    const single = items.length === 1; $('mx-chbox').hidden = single; $('mx-make').textContent = single ? (fxOn(o) ? `Make it ${fxLabel(o)}` : 'Make the file') : 'Make the mix';
+    const single = items.length === 1; $('mx-chbox').hidden = single; $('mx-make').textContent = single ? 'Make the file' : 'Make the mix';
     $('mx-xf').closest('label').hidden = single; $('mx-gap-wrap').hidden = single || o.xf !== 0 || $('mx-xf').value !== '0';
     $('mx-name').placeholder = single ? `${items[0].title}${fxOn(o) ? ` (${fxLabel(o)})` : ''}` : 'e.g. Late night study mix';
     const lines = items.map((x, i) => `${clock(st[i])} ${x.title}`);
@@ -3275,10 +3277,11 @@ this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
   }
   function draw() {
     $('mx-body').hidden = !items.length;
+    if (!busy && lastMix && !items.every((x) => x.exact)) { $('mx-sound').hidden = true; lastMix = null; previewSong(null); }
     $('mx-count').textContent = `${items.length} song${items.length === 1 ? '' : 's'} · click a title to rename it`;
     const st = starts(true);
     $('mx-list').innerHTML = items.map((x, i) => `<li data-id="${x.id}" draggable="true"><span class="mx-grip" title="Drag to move" aria-hidden="true">${ic('grip')}</span><span class="mx-at">${clock(st[i])}</span><input class="mx-title" data-mx-title="${x.id}" value="${esc(x.title)}" aria-label="Song title" title="Click to rename"><span class="mx-dur muted">${x.dur ? clock(x.exact || x.dur) : '…'}</span>
-      <button type="button" class="ly-n" data-mx-prev="${x.id}" aria-label="Preview this song" title="Preview this song with the sound settings">${ic('play')}</button><button type="button" class="ly-n" data-mx-up="${x.id}" aria-label="Move up"${i ? '' : ' disabled'}>${ic('up')}</button><button type="button" class="ly-n" data-mx-down="${x.id}" aria-label="Move down"${i + 1 < items.length ? '' : ' disabled'}>${ic('down')}</button><button type="button" class="ly-n" data-mx-del="${x.id}" aria-label="Remove">${ic('x')}</button></li>`).join('');
+      <button type="button" class="ly-n" data-mx-up="${x.id}" aria-label="Move up"${i ? '' : ' disabled'}>${ic('up')}</button><button type="button" class="ly-n" data-mx-down="${x.id}" aria-label="Move down"${i + 1 < items.length ? '' : ' disabled'}>${ic('down')}</button><button type="button" class="ly-n" data-mx-del="${x.id}" aria-label="Remove">${ic('x')}</button></li>`).join('');
     chapters();
   }
   const move = (id, by) => { const i = items.findIndex((x) => x.id === id), j = i + by; if (i < 0 || j < 0 || j >= items.length) return; [items[i], items[j]] = [items[j], items[i]]; items.forEach((x) => { x.exact = null; }); draw(); };
@@ -3316,12 +3319,12 @@ this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
   $('kit-mix').addEventListener('click', (e) => {
     if (busy) return;
     const t = e.target.closest('button'); if (!t) return;
-    if (t.dataset.mxPrev) { previewSong(items.find((y) => y.id === +t.dataset.mxPrev)); $('mx-play').click(); return; }
     if (t.dataset.mxUp) move(+t.dataset.mxUp, -1); else if (t.dataset.mxDown) move(+t.dataset.mxDown, 1);
     else if (t.dataset.mxDel) { items = items.filter((x) => x.id !== +t.dataset.mxDel); draw(); }
     else if (t.dataset.mx === 'sort') { items.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' })); items.forEach((x) => { x.exact = null; }); draw(); }
     else if (t.dataset.mx === 'shuffle') { for (let i = items.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [items[i], items[j]] = [items[j], items[i]]; } items.forEach((x) => { x.exact = null; }); draw(); }
     else if (t.dataset.mx === 'clear') { items = []; $('mx-out').innerHTML = ''; draw(); }
+    else if ('mxCopyfx' in t.dataset) { const ta = t.closest('#mx-out-fx').querySelector('.mx-chfx'); navigator.clipboard?.writeText(ta.value).then(() => { t.textContent = 'Copied'; setTimeout(() => { t.textContent = 'Copy'; }, 1500); }); }
     else if (t.dataset.mx === 'copy') navigator.clipboard?.writeText($('mx-ch').value).then(() => { t.textContent = 'Copied'; setTimeout(() => { t.textContent = 'Copy'; }, 1500); });
   });
   $('kit-mix').addEventListener('input', (e) => { if (e.target.id === 'mx-goal-own') return chapters(); const id = e.target.dataset?.mxTitle; if (id) { const x = items.find((y) => y.id === +id); if (x) { x.title = e.target.value; chapters(); } } });
@@ -3334,12 +3337,14 @@ this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
   });
 
   // ---- making the mix: one song at a time (so even 50 songs fit in memory), encoded in a background worker ----
-  $('mx-make').addEventListener('click', async () => {
-    if (busy || !items.length) return;
+  $('mx-make').addEventListener('click', () => make(false));
+  $('mx-make-fx').addEventListener('click', () => make(true));
+  async function make(fx) {
+    if (busy || !items.length) return; fxStage = fx;
     if (pv) { pv.el.pause(); $('mx-play').innerHTML = ic('play'); }
-    const o = opts(), out = $('mx-out'); busy = true; $('mx-make').disabled = true;
+    const o = opts(), out = $(fx ? 'mx-out-fx' : 'mx-out'), btn = $(fx ? 'mx-make-fx' : 'mx-make'); busy = true; btn.disabled = true; $('mx-make').disabled = true;
     const est = items.reduce((a, x) => a + (x.dur || 0), 0);
-    if (o.fmt !== 'mp3' && o.rate * 2 * (o.bits / 8) * est > 3.9e9) { out.innerHTML = '<p class="err">That’s too long for one WAV file (over 4 GB). Pick 16-bit, fewer songs, or MP3.</p>'; busy = false; $('mx-make').disabled = false; return; }
+    if (o.fmt !== 'mp3' && o.rate * 2 * (o.bits / 8) * est > 3.9e9) { out.innerHTML = '<p class="err">That’s too long for one WAV file (over 4 GB). Pick 16-bit, fewer songs, or MP3.</p>'; busy = false; btn.disabled = false; $('mx-make').disabled = false; return; }
     const worker = new Worker('/mix-worker.js'); let waiting = new Map(), wid = 0;
     worker.onmessage = (e) => { if (e.data.type === 'done') { waiting.get(e.data.id)?.(); waiting.delete(e.data.id); } };
     const send = (L, R) => new Promise((res) => { const id = ++wid; waiting.set(id, res); worker.postMessage({ type: 'pcm', id, L, R }, [L.buffer, R.buffer]); });
@@ -3380,7 +3385,7 @@ this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
       const keep = i + 1 < items.length ? Math.min(Math.round(o.xf * o.rate), Math.floor(len / 3)) : 0;
       await sendAll(Lg.slice(xf, len - keep), Rg.slice(xf, len - keep));
       tail = keep ? [Lg.slice(len - keep), Rg.slice(len - keep)] : null;
-      x.start = startAt / o.rate; x.exact = len / o.rate;
+      if (fx) { x.fxStart = startAt / o.rate; x.fxOk = true; } else { x.start = startAt / o.rate; x.exact = len / o.rate; } // the two versions keep their own times
     }
     if (tail) await sendAll(tail[0], tail[1]);
     ctx.close?.();
@@ -3388,15 +3393,17 @@ this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
     const res = await new Promise((r) => { worker.onmessage = (e) => { if (e.data.type === 'result') r(e.data); else if (e.data.type === 'done') { waiting.get(e.data.id)?.(); waiting.delete(e.data.id); } }; worker.postMessage({ type: 'end' }); });
     worker.terminate();
     // exact chapters from where each song really started in the file
-    const lines = items.filter((x) => x.exact).map((x) => `${clock(x.start)} ${x.title}`);
-    $('mx-ch').value = lines.join('\n'); busy = false; $('mx-make').disabled = false;
+    const lines = fx ? items.filter((x) => x.fxOk).map((x) => `${clock(x.fxStart)} ${x.title}`) : items.filter((x) => x.exact).map((x) => `${clock(x.start)} ${x.title}`);
+    if (!fx) $('mx-ch').value = lines.join('\n'); busy = false; $('mx-make').disabled = false; fxStage = false; soundButton();
     const base = ($('mx-name').value.trim() || (items.length === 1 ? `${items[0].title}${fxOn(o) ? ` (${fxLabel(o)})` : ''}` : `mix${fxOn(o) ? ` (${fxLabel(o)})` : ''}`)).replace(/[\\/:*?"<>|]+/g, '').slice(0, 80) || 'mix', total = pos / o.rate;
     const link = (blob, ext, label) => { const u = URL.createObjectURL(blob); return `<a class="btn-dl" href="${u}" download="${esc(base)}.${ext}">Download ${label} (${blob.size > 1e9 ? (blob.size / 1e9).toFixed(2) + ' GB' : Math.round(blob.size / 1e6) + ' MB'})</a>`; };
     out.innerHTML = `<p class="tr-sum"><span class="pill monetized">${items.length === 1 ? 'Ready' : 'Mix ready'}</span> <span class="muted">${clock(total)} long · ${items.length === 1 ? esc(items[0].title) : `${lines.length} songs`}${fxOn(o) ? ` · ${esc(fxLabel(o))}` : ''} · made in ${Math.round((Date.now() - t0) / 1000)} s${failed.length ? ` · couldn’t read: ${esc(failed.join(', '))}` : ''}</span></p>
       <audio controls preload="metadata" src="${URL.createObjectURL(res.mp3 || res.wav)}" class="mx-player"></audio>
       <div class="mx-dls">${res.mp3 ? link(res.mp3, 'mp3', 'MP3 · 320 kbps') : ''}${res.wav ? link(res.wav, 'wav', `WAV · ${o.bits}-bit`) : ''}${items.length > 1 ? `<a class="btn-dl ghost" href="${URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/plain' }))}" download="${esc(base)} - chapters.txt">Download chapters (.txt)</a>` : ''}</div>`;
-    const st = starts(true); $('mx-list').querySelectorAll('.mx-at').forEach((el, i) => { if (items[i]?.exact) el.textContent = clock(items[i].start); });
-    $('mx-chnote').textContent = 'Exact times from the finished mix. Paste these into your video’s description.';
-  });
+    if (!fx) $('mx-list').querySelectorAll('.mx-at').forEach((el, i) => { if (items[i]?.exact) el.textContent = clock(items[i].start); });
+    if (fx && items.length > 1) out.insertAdjacentHTML('beforeend', `<div class="copyrow"><h3>Chapters for the ${esc(fxLabel(o) || 'new')} version</h3><button type="button" class="copy" data-mx-copyfx>Copy</button></div><textarea class="mx-chfx" rows="6" readonly>${esc(lines.join('\n'))}</textarea><p class="muted mx-chnote">These times match this version (it plays at ${o.speed.toFixed(2)}× speed).</p>`);
+    if (!fx) $('mx-chnote').textContent = 'Exact times from the finished mix. Paste these into your video’s description.';
+    if (!fx) { lastMix = res.mp3 || res.wav; $('mx-sound').hidden = false; previewSong({ title: items.length === 1 ? items[0].title : 'your mix', file: lastMix }); $('mx-out-fx').innerHTML = ''; }
+  }
 })();
 }

@@ -920,7 +920,7 @@ select option:checked{background-color:var(--accent);color:#fff}
 .mx-list{list-style:none;margin:0 0 12px;padding:6px;background:var(--card);border-radius:14px;max-height:55vh;overflow:auto;display:grid;gap:2px;counter-reset:mx}
 .mx-list li{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto auto auto;gap:6px;align-items:center;padding:3px 6px;border-radius:10px;counter-increment:mx}
 .mx-list li::before{content:counter(mx);min-width:22px;text-align:right;color:var(--mute);font-size:12px;font-variant-numeric:tabular-nums}
-.mx-list li{grid-template-columns:auto auto auto minmax(0,1fr) auto auto auto auto auto}
+.mx-list li{grid-template-columns:auto auto auto minmax(0,1fr) auto auto auto auto}
 .mx-at{font-variant-numeric:tabular-nums;font-weight:700;color:var(--accent);font-size:13px;min-width:54px}
 .mx-title{min-height:34px;padding:4px 10px;font-size:14px}.mx-dur{font-size:13px;font-variant-numeric:tabular-nums}
 .mx-opts{margin:6px 0 12px}.mx-opts label[hidden]{display:none!important}.mx-opts input[type=checkbox]{width:16px;height:16px;min-height:0;margin:0 4px 0 0}
@@ -960,3 +960,5 @@ select option:checked{background-color:var(--accent);color:#fff}
 .mx-play .ic{width:24px;height:24px;fill:currentColor;stroke-width:1.5}.mx-play .ic path,.mx-play .ic rect{fill:currentColor}.mx-lock .ic,.mx-reset .ic{width:22px;height:22px}.mx-play,.mx-lock,.mx-reset{display:grid;place-items:center}
 .mx-tog .ic{width:20px;height:20px}.mx-list .ly-n .ic{width:16px;height:16px}.mx-list .ly-n{display:grid;place-items:center}.mx-grip .ic{width:16px;height:16px}.mx-grip{display:grid;place-items:center}
 :root[data-theme=dark] .mx-vol input{accent-color:#f5f5f7}@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .mx-vol input{accent-color:#f5f5f7}}
+.mx-sound[hidden]{display:none!important}.mx-after{margin:0 0 10px;font-size:17px}.mx-after .muted{font-size:13px;font-weight:500;margin-left:6px}#mx-sound .mx-go{margin-top:12px}
+.mx-sound{margin-top:22px;border:1px solid rgba(127,127,127,.22);box-shadow:0 8px 28px rgba(0,0,0,.06)}.mx-after{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px}.mx-chfx{width:100%;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;line-height:1.5}#mx-out-fx .copyrow{margin-top:12px}
