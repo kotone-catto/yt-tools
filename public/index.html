@@ -255,9 +255,9 @@
       <div id="mx-out"></div>
       <div class="mx-sound" id="mx-sound" hidden>
         <h3 class="mx-after">Want a different version? <span class="muted">Optional: change the sound of your finished mix</span></h3>
-        <div class="mx-presets"><span class="mx-fxhead">Sound</span><button type="button" class="ghost" data-mxp="normal">Normal</button><button type="button" class="ghost" data-mxp="nightcore">Nightcore</button><button type="button" class="ghost" data-mxp="slowed">Slowed + Reverb</button><button type="button" class="ghost" data-mxp="bass">Bass Boosted</button><button type="button" class="ghost" data-mxp="8d">8D</button><span class="muted mx-prevname" id="mx-prevname"></span></div>
+        <div class="mx-presets"><button type="button" class="mx-play" id="mx-play" aria-label="Play preview" title="Play with these settings"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg></button><span class="mx-fxhead">Sound</span><button type="button" class="ghost" data-mxp="normal">Normal</button><button type="button" class="ghost" data-mxp="nightcore">Nightcore</button><button type="button" class="ghost" data-mxp="slowed">Slowed + Reverb</button><button type="button" class="ghost" data-mxp="bass">Bass Boosted</button><button type="button" class="ghost" data-mxp="8d">8D</button><span class="muted mx-prevname" id="mx-prevname"></span></div>
+        <details class="mx-fine" id="mx-fine"><summary>Fine-tune <span class="muted">speed, pitch, volume, reverb, bass, 8D, muffle, fade</span></summary>
         <div class="mx-deck">
-          <button type="button" class="mx-play" id="mx-play" aria-label="Play preview" title="Play with these settings"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg></button>
           <div class="mx-slide"><span>Speed</span><input type="range" id="mx-speed" min="0.5" max="2" step="0.01" value="1"><b id="mx-speed-v">1.00×</b></div>
           <button type="button" class="mx-reset" data-mxreset="speed" aria-label="Reset speed" title="Back to 1.00×"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/> <path d="M3 3v5h5"/></svg></button>
           <div class="mx-vol"><span>Vol</span><input type="range" id="mx-vol" min="0" max="100" step="1" value="50" orient="vertical" aria-label="Volume"><b id="mx-vol-v">50</b></div>
@@ -270,6 +270,7 @@
           <button type="button" class="mx-reset" data-mxreset="pitch" aria-label="Reset pitch" title="Back to 1.00×"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/> <path d="M3 3v5h5"/></svg></button>
         </div>
         <p class="muted mx-soundnote" id="mx-soundnote">Locked: speed and pitch move together. Unlock the lock to speed up without chipmunk voices, or change the key without changing the speed.</p>
+        </details>
         <div class="mx-go"><button type="button" id="mx-make-fx" disabled>Pick a sound first</button><span class="muted">Built from the same songs; chapters move with the speed.</span></div>
         <div id="mx-out-fx"></div>
       </div>

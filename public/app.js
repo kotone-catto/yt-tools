@@ -3234,9 +3234,11 @@ this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
     previewApply(); soundButton();
   };
   function soundButton() { const o = opts(true), b = $('mx-make-fx'); b.disabled = busy || !fxOn(o) && !o.fade && o.vol === 50; b.textContent = b.disabled ? 'Pick a sound first' : `Make the ${fxLabel(o) || 'new'} version`; }
-  $('mx-sound').addEventListener('input', (e) => { if (e.target.id === 'mx-pitch' && snd.lock) { $('mx-speed').value = e.target.value; } showSound(); });
+  const markPreset = (k) => document.querySelectorAll('[data-mxp]').forEach((x) => x.classList.toggle('on', x.dataset.mxp === k));
+  $('mx-sound').addEventListener('input', (e) => { markPreset(null); if (e.target.id === 'mx-pitch' && snd.lock) { $('mx-speed').value = e.target.value; } showSound(); });
   $('mx-sound').addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b || b.id === 'mx-play') return;
+    markPreset(b.dataset.mxp || null);
     if (b.id === 'mx-lock') { snd.lock = !snd.lock; if (snd.lock) $('mx-pitch').value = $('mx-speed').value; }
     else if (b.dataset.mxt) snd[b.dataset.mxt] = !snd[b.dataset.mxt];
     else if (b.dataset.mxreset) $('mx-' + b.dataset.mxreset).value = '1';
