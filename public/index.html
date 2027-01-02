@@ -227,6 +227,7 @@
 
   <div class="card kit" id="kit-mix" hidden>
     <div class="an-head"><h2>Mix maker</h2><span class="muted">Many songs into one mix, with YouTube chapters</span></div>
+    <p class="mx-resume" id="mx-resume" hidden><span id="mx-resume-text"></span> <button type="button" data-mx="restore">Restore</button><button type="button" class="ghost" data-mx="fresh">Start fresh</button></p>
     <div class="tr-drop" id="mx-drop">
       <input id="mx-file" type="file" accept="audio/*,.mp3,.wav,.m4a,.flac,.ogg,.aac" multiple hidden>
       <button type="button" id="mx-pick">Add songs</button>
@@ -238,6 +239,7 @@
       <div class="mx-target"><label>Target length<select id="mx-goal"><option value="0">No target</option><option value="1800">30 minutes</option><option value="3600" selected>1 hour</option><option value="5400">1 hour 30</option><option value="7200">2 hours</option><option value="9000">2 hours 30</option><option value="10800">3 hours</option><option value="custom">Other…</option></select></label><label id="mx-goal-own-wrap" hidden>Minutes<input id="mx-goal-own" type="number" min="1" max="1200" step="1" value="90"></label>
         <div class="mx-bar" id="mx-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></div><span class="mx-goaltext" id="mx-goaltext"></span></div>
       <ol class="mx-list" id="mx-list"></ol>
+      <p class="muted mx-backup" id="mx-backup"></p>
       <div class="filters mx-opts">
         <label>Between songs<select id="mx-xf"><option value="0">No crossfade</option><option value="2">Crossfade 2 s</option><option value="3" selected>Crossfade 3 s</option><option value="5">Crossfade 5 s</option><option value="8">Crossfade 8 s</option><option value="12">Crossfade 12 s</option></select></label>
         <label id="mx-gap-wrap" hidden>Gap<select id="mx-gap"><option value="0">None</option><option value="1">1 s</option><option value="2">2 s</option><option value="3">3 s</option></select></label>

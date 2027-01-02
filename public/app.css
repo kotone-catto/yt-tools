@@ -970,3 +970,5 @@ select option:checked{background-color:var(--accent);color:#fff}
 .mx-presets [data-mxp].on{background:var(--accent)!important;color:#fff!important;box-shadow:none!important}
 .mx-dupe{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 0;padding:8px 12px;border-radius:12px;background:rgba(255,159,10,.14);font-size:13px}.mx-dupe[hidden]{display:none}.mx-dupe .ghost{min-height:30px;padding:0 12px;font-size:13px}
 .mx-dupetag{color:#c77700;font-size:12px}:root[data-theme=dark] .mx-dupetag{color:#ffb547}@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .mx-dupetag{color:#ffb547}}.mx-list li.dupe{background:rgba(255,159,10,.08)}
+.mx-resume{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px;padding:10px 14px;border-radius:14px;background:rgba(10,132,255,.12);font-size:14px;font-weight:600}.mx-resume[hidden]{display:none}.mx-resume button{min-height:34px;padding:0 14px;font-size:13px}
+.mx-backup{font-size:12px;margin:-6px 0 12px}

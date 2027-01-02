@@ -3073,6 +3073,48 @@ route();
   const IC = {"play": "<path d=\"M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z\"/>", "pause": "<rect x=\"14\" y=\"3\" width=\"5\" height=\"18\" rx=\"1\"/> <rect x=\"5\" y=\"3\" width=\"5\" height=\"18\" rx=\"1\"/>", "lock": "<rect width=\"18\" height=\"11\" x=\"3\" y=\"11\" rx=\"2\" ry=\"2\"/> <path d=\"M7 11V7a5 5 0 0 1 10 0v4\"/>", "unlock": "<rect width=\"18\" height=\"11\" x=\"3\" y=\"11\" rx=\"2\" ry=\"2\"/> <path d=\"M7 11V7a5 5 0 0 1 9.9-1\"/>", "reset": "<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/> <path d=\"M3 3v5h5\"/>", "reverb": "<path d=\"M16.247 7.761a6 6 0 0 1 0 8.478\"/> <path d=\"M19.075 4.933a10 10 0 0 1 0 14.134\"/> <path d=\"M4.925 19.067a10 10 0 0 1 0-14.134\"/> <path d=\"M7.753 16.239a6 6 0 0 1 0-8.478\"/> <circle cx=\"12\" cy=\"12\" r=\"2\"/>", "bass": "<rect width=\"16\" height=\"20\" x=\"4\" y=\"2\" rx=\"2\"/> <path d=\"M12 6h.01\"/> <circle cx=\"12\" cy=\"14\" r=\"4\"/> <path d=\"M12 14h.01\"/>", "d8": "<path d=\"M20.341 6.484A10 10 0 0 1 10.266 21.85\"/> <path d=\"M3.659 17.516A10 10 0 0 1 13.74 2.152\"/> <circle cx=\"12\" cy=\"12\" r=\"3\"/> <circle cx=\"19\" cy=\"5\" r=\"2\"/> <circle cx=\"5\" cy=\"19\" r=\"2\"/>", "muffle": "<path d=\"M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z\"/> <path d=\"M16 9a5 5 0 0 1 0 6\"/>", "fade": "<path d=\"M5 21v-6\"/> <path d=\"M12 21V9\"/> <path d=\"M19 21V3\"/>", "up": "<path d=\"m5 12 7-7 7 7\"/> <path d=\"M12 19V5\"/>", "down": "<path d=\"M12 5v14\"/> <path d=\"m19 12-7 7-7-7\"/>", "x": "<path d=\"M18 6 6 18\"/> <path d=\"m6 6 12 12\"/>", "grip": "<circle cx=\"9\" cy=\"12\" r=\"1\"/> <circle cx=\"9\" cy=\"5\" r=\"1\"/> <circle cx=\"9\" cy=\"19\" r=\"1\"/> <circle cx=\"15\" cy=\"12\" r=\"1\"/> <circle cx=\"15\" cy=\"5\" r=\"1\"/> <circle cx=\"15\" cy=\"19\" r=\"1\"/>"};
   const ic = (k) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${IC[k]}</svg>`;
   let items = [], seq = 0, busy = false, lastSkipped = [];
+  // ---- autosave: the list, titles, order, settings and the song files stay in this browser's own storage (on this device,
+  // never uploaded), so a power cut or a closed tab doesn't lose the mix. Restore or start fresh on the next visit.
+  const SAVE_FIELDS = ['mx-xf', 'mx-gap', 'mx-trim', 'mx-level', 'mx-fmt', 'mx-bits', 'mx-rate', 'mx-name', 'mx-goal', 'mx-goal-own'];
+  let dbp = null, saveTimer = 0, saveOff = false, restoring = false, parked = false; // parked: the mix is finished, nothing kept
+  const KEEP_DAYS = 7; // an unfinished mix that isn't picked up again is deleted after this
+  const db = () => dbp || (dbp = new Promise((res, rej) => { const r = indexedDB.open('yt-tools-mix', 1); r.onupgradeneeded = () => { r.result.createObjectStore('songs'); r.result.createObjectStore('state'); }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
+  const tx = async (store, mode, fn) => { const d = await db(); return new Promise((res, rej) => { const t = d.transaction(store, mode), st = t.objectStore(store), out = fn(st); t.oncomplete = () => res(out?.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }); };
+  const saveSong = (x) => { if (saveOff || parked) return; tx('songs', 'readwrite', (st) => st.put({ file: x.file, name: x.file.name, type: x.file.type, lastModified: x.file.lastModified }, x.id)).catch((e) => { if (e?.name === 'QuotaExceededError') { saveOff = true; $('mx-count').textContent += ' · too big to keep saved on this device'; } }); };
+  const dropSong = (id) => tx('songs', 'readwrite', (st) => st.delete(id)).catch(() => {});
+  function saveState() {
+    if (restoring || parked) return; clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      const fields = {}; SAVE_FIELDS.forEach((id) => { const el = $(id); fields[id] = el.type === 'checkbox' ? el.checked : el.value; });
+      const total = items.reduce((a, x) => a + (x.exact || x.dur || 0), 0);
+      tx('state', 'readwrite', (st) => st.put({ at: Date.now(), seq, total, list: items.map((x) => ({ id: x.id, title: x.title, dur: x.dur })), fields }, 'project')).catch(() => {});
+    }, 400);
+  }
+  async function offerRestore() {
+    try {
+      const p = await tx('state', 'readonly', (st) => st.get('project'));
+      if (p && Date.now() - p.at > KEEP_DAYS * 864e5) { forget(); return; } // too old: delete it, don't offer it
+      // tidy up: any saved song file that isn't in the saved list any more is deleted
+      try { const keep = new Set((p?.list || []).map((x) => x.id)), keys = await tx('songs', 'readonly', (st) => st.getAllKeys()); await tx('songs', 'readwrite', (st) => { (keys || []).forEach((k) => { if (!keep.has(k)) st.delete(k); }); }); } catch {}
+      if (!p || !p.list?.length || items.length) return;
+      $('mx-resume-text').textContent = `Continue your unfinished mix? ${p.list.length} song${p.list.length === 1 ? '' : 's'}${p.total ? `, ${clock(p.total)}` : ''} · saved ${new Date(p.at).toLocaleString()}`;
+      $('mx-resume').hidden = false;
+    } catch {}
+  }
+  async function restore() {
+    const p = await tx('state', 'readonly', (st) => st.get('project')); if (!p) return;
+    restoring = true; $('mx-resume').hidden = true;
+    Object.entries(p.fields || {}).forEach(([id, v]) => { const el = $(id); if (!el) return; if (el.type === 'checkbox') el.checked = !!v; else el.value = v; });
+    $('mx-gap-wrap').hidden = $('mx-xf').value !== '0'; $('mx-bits-wrap').hidden = $('mx-fmt').value === 'mp3';
+    const got = [];
+    for (const it of p.list) { const rec = await tx('songs', 'readonly', (st) => st.get(it.id)); if (!rec) continue; const f = rec.file instanceof File ? rec.file : new File([rec.file], rec.name, { type: rec.type, lastModified: rec.lastModified }); got.push({ id: it.id, file: f, title: it.title, dur: it.dur || 0, exact: null }); }
+    items = got; seq = Math.max(p.seq || 0, ...items.map((x) => x.id), 0); restoring = false;
+    if (got.length < p.list.length) $('mx-count').textContent += ` · ${p.list.length - got.length} song(s) couldn’t be restored`;
+    draw(); saveState();
+  }
+  async function forget() { $('mx-resume').hidden = true; try { await tx('songs', 'readwrite', (st) => st.clear()); await tx('state', 'readwrite', (st) => st.clear()); } catch {} }
+  navigator.storage?.persist?.().catch(() => {});
+  offerRestore();
   const clock = (t) => { t = Math.max(0, Math.floor(t + 1e-6)); const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s2 = String(t % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${s2}` : `${m}:${s2}`; };
   // A readable title from the file's own song info (MP3 ID3 tags), else from its name without the usual download clutter.
   // Keep only "Artist - Title": drop download-site names and web addresses, quality labels, "(Official Audio)"-style tags,
@@ -3122,7 +3164,9 @@ route();
     if (!list.length) return;
     // the same file again (same name and size) is skipped, unless asked to add it anyway
     const key = (f) => `${f.name}|${f.size}`, have = new Set(items.map((x) => key(x.file))), skipped = [];
-    for (const f of list) { if (!force && have.has(key(f))) { skipped.push(f); continue; } have.add(key(f)); items.push({ id: ++seq, file: f, title: cleanName(f.name), dur: 0, exact: null }); }
+    for (const f of list) { if (!force && have.has(key(f))) { skipped.push(f); continue; } have.add(key(f)); const it = { id: ++seq, file: f, title: cleanName(f.name), dur: 0, exact: null }; items.push(it); if (!parked) saveSong(it); }
+    if (parked && list.length) { parked = false; items.forEach(saveSong); } // more songs after a finished mix: keep the new list safe again
+    $('mx-resume').hidden = true;
     lastSkipped = skipped; $('mx-dupe').hidden = !skipped.length;
     if (skipped.length) $('mx-dupe-text').textContent = `Already in the list, so not added again: ${skipped.slice(0, 3).map((f) => cleanName(f.name)).join(', ')}${skipped.length > 3 ? ` and ${skipped.length - 3} more` : ''}.`;
     draw();
@@ -3288,9 +3332,10 @@ this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
     return { mins };
   }
   function draw() {
-    $('mx-body').hidden = !items.length;
+    $('mx-body').hidden = !items.length; saveState();
     if (!busy && lastMix && !items.every((x) => x.exact)) { $('mx-sound').hidden = true; lastMix = null; previewSong(null); }
     $('mx-count').textContent = `${items.length} song${items.length === 1 ? '' : 's'} · click a title to rename it`;
+    $('mx-backup').textContent = parked ? 'Mix finished · the backup was deleted to free up space' : saveOff ? 'Too big to back up on this device' : 'Backed up on this device · deleted when your mix is done, or after 7 days';
     const st = starts(true), tkey = (t) => fold(t).replace(/[^\p{L}\p{N}]+/gu, ''), seen = new Map(), dupe = new Set();
     // a likely duplicate: the whole "Artist - Title" matches AND the length is within 5 s (other songs by the same artist, or a
     // remix / live / extended version with the same name but another length, are not flagged)
@@ -3335,16 +3380,18 @@ this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
     if (busy) return;
     const t = e.target.closest('button'); if (!t) return;
     if (t.dataset.mxUp) move(+t.dataset.mxUp, -1); else if (t.dataset.mxDown) move(+t.dataset.mxDown, 1);
-    else if (t.dataset.mxDel) { items = items.filter((x) => x.id !== +t.dataset.mxDel); draw(); }
+    else if (t.dataset.mxDel) { dropSong(+t.dataset.mxDel); items = items.filter((x) => x.id !== +t.dataset.mxDel); draw(); }
     else if (t.dataset.mx === 'sort') { items.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' })); items.forEach((x) => { x.exact = null; x.start = null; }); draw(); }
     else if (t.dataset.mx === 'shuffle') { for (let i = items.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [items[i], items[j]] = [items[j], items[i]]; } items.forEach((x) => { x.exact = null; x.start = null; }); draw(); }
     else if (t.dataset.mx === 'dupe-add') { const f = lastSkipped; $('mx-dupe').hidden = true; add(f, true); }
     else if (t.dataset.mx === 'dupe-ok') $('mx-dupe').hidden = true;
-    else if (t.dataset.mx === 'clear') { items = []; $('mx-out').innerHTML = ''; draw(); }
+    else if (t.dataset.mx === 'clear') { items = []; $('mx-out').innerHTML = ''; forget(); draw(); }
+    else if (t.dataset.mx === 'restore') restore();
+    else if (t.dataset.mx === 'fresh') forget();
     else if ('mxCopyfx' in t.dataset) navigator.clipboard?.writeText(fxLines).then(() => { t.textContent = 'Copied'; setTimeout(() => { t.textContent = 'Copy chapters'; }, 1500); });
     else if (t.dataset.mx === 'copy') navigator.clipboard?.writeText($('mx-ch').value).then(() => { t.textContent = 'Copied'; setTimeout(() => { t.textContent = 'Copy'; }, 1500); });
   });
-  $('kit-mix').addEventListener('input', (e) => { if (e.target.id === 'mx-goal-own') return chapters(); const id = e.target.dataset?.mxTitle; if (id) { const x = items.find((y) => y.id === +id); if (x) { x.title = e.target.value; chapters(); } } });
+  $('kit-mix').addEventListener('input', (e) => { saveState(); if (e.target.id === 'mx-goal-own') return chapters(); const id = e.target.dataset?.mxTitle; if (id) { const x = items.find((y) => y.id === +id); if (x) { x.title = e.target.value; chapters(); } } });
   $('kit-mix').addEventListener('change', (e) => {
     if (e.target.id === 'mx-xf') $('mx-gap-wrap').hidden = e.target.value !== '0';
     if (e.target.id === 'mx-fmt') $('mx-bits-wrap').hidden = e.target.value === 'mp3';
@@ -3421,6 +3468,7 @@ this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
     if (!fx) $('mx-list').querySelectorAll('.mx-at').forEach((el, i) => { if (items[i]?.exact) el.textContent = clock(items[i].start); });
     if (fx && items.length > 1) { fxLines = lines.join('\n'); out.querySelector('.mx-dls').insertAdjacentHTML('beforeend', '<button type="button" class="ghost mx-copyfx" data-mx-copyfx>Copy chapters</button>'); out.insertAdjacentHTML('beforeend', `<p class="muted mx-chnote">The chapters are updated for this version (it plays at ${o.speed.toFixed(2)}× speed).</p>`); }
     if (!fx) $('mx-chnote').textContent = 'Exact times from the finished mix. Paste these into your video’s description.';
+    if (!fx) { parked = true; forget(); $('mx-backup').textContent = 'Mix finished · the backup was deleted to free up space'; } // finished: nothing to rescue any more, free the space
     if (!fx) { lastMix = res.mp3 || res.wav; $('mx-sound').hidden = false; previewSong({ title: items.length === 1 ? items[0].title : 'your mix', file: lastMix }); $('mx-out-fx').innerHTML = ''; }
   }
 })();
