@@ -3340,25 +3340,40 @@ this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
     // a likely duplicate: the whole "Artist - Title" matches AND the length is within 5 s (other songs by the same artist, or a
     // remix / live / extended version with the same name but another length, are not flagged)
     items.forEach((x) => { const k = tkey(x.title); if (!k) return; const prev = (seen.get(k) || []).filter((y) => !x.dur || !y.dur || Math.abs(x.dur - y.dur) <= 5); prev.forEach((y) => { dupe.add(x.id); dupe.add(y.id); }); seen.set(k, [...(seen.get(k) || []), x]); });
-    $('mx-list').innerHTML = items.map((x, i) => `<li data-id="${x.id}" draggable="true"${dupe.has(x.id) ? ' class="dupe"' : ''}><span class="mx-grip" title="Drag to move" aria-hidden="true">${ic('grip')}</span><span class="mx-at">${clock(st[i])}</span><input class="mx-title" data-mx-title="${x.id}" value="${esc(x.title)}" aria-label="Song title" title="Click to rename"><span class="mx-dur muted">${dupe.has(x.id) ? '<b class="mx-dupetag" title="Another song in the list has the same title">Duplicate?</b> ' : ''}${x.dur ? clock(x.exact || x.dur) : '…'}</span>
-      <button type="button" class="ly-n" data-mx-up="${x.id}" aria-label="Move up"${i ? '' : ' disabled'}>${ic('up')}</button><button type="button" class="ly-n" data-mx-down="${x.id}" aria-label="Move down"${i + 1 < items.length ? '' : ' disabled'}>${ic('down')}</button><button type="button" class="ly-n" data-mx-del="${x.id}" aria-label="Remove">${ic('x')}</button></li>`).join('');
+    $('mx-list').innerHTML = items.map((x, i) => `<li data-id="${x.id}"${dupe.has(x.id) ? ' class="dupe"' : ''}><span class="mx-grip" title="Drag to move up or down" aria-hidden="true">${ic('grip')}</span><span class="mx-at">${clock(st[i])}</span><input class="mx-title" data-mx-title="${x.id}" value="${esc(x.title)}" aria-label="Song title" title="Click to rename"><span class="mx-dur muted">${dupe.has(x.id) ? '<b class="mx-dupetag" title="Another song in the list has the same title">Duplicate?</b> ' : ''}${x.dur ? clock(x.exact || x.dur) : '…'}</span>
+      <button type="button" class="ly-n" data-mx-del="${x.id}" aria-label="Remove">${ic('x')}</button></li>`).join('');
     chapters();
   }
   const move = (id, by) => { const i = items.findIndex((x) => x.id === id), j = i + by; if (i < 0 || j < 0 || j >= items.length) return; [items[i], items[j]] = [items[j], items[i]]; items.forEach((x) => { x.exact = null; x.start = null; }); draw(); };
-  // drag a song to a new place in the list
+  // Drag a song up or down with the mouse (or a finger): grab the row anywhere except its title box. The row follows the
+  // pointer, the others slide aside, and the list scrolls by itself near its top or bottom edge.
   let dragId = null; const list = $('mx-list');
-  list.addEventListener('dragstart', (e) => { const li = e.target.closest('li'); if (!li || busy || e.target.closest('input')) { e.preventDefault(); return; } dragId = +li.dataset.id; li.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(dragId)); });
-  list.addEventListener('dragover', (e) => { if (dragId == null) return; e.preventDefault(); const li = e.target.closest('li'); list.querySelectorAll('.drop-above,.drop-below').forEach((x) => x.classList.remove('drop-above', 'drop-below')); if (li && +li.dataset.id !== dragId) { const r = li.getBoundingClientRect(); li.classList.add(e.clientY < r.top + r.height / 2 ? 'drop-above' : 'drop-below'); } });
-  list.addEventListener('drop', (e) => {
-    if (dragId == null) return; e.preventDefault(); e.stopPropagation();
-    const li = e.target.closest('li'), from = items.findIndex((x) => x.id === dragId);
-    if (li && from >= 0 && +li.dataset.id !== dragId) {
-      const [it] = items.splice(from, 1); let to = items.findIndex((x) => x.id === +li.dataset.id); const r = li.getBoundingClientRect(); if (e.clientY >= r.top + r.height / 2) to++;
-      items.splice(to, 0, it); items.forEach((x) => { x.exact = null; x.start = null; });
-    }
-    dragId = null; draw();
+  list.addEventListener('pointerdown', (e) => {
+    const li = e.target.closest('li'); if (!li || busy || e.button > 0 || e.target.closest('input, button')) return;
+    const rows = [...list.children], from = rows.indexOf(li), y0 = e.clientY, h = li.getBoundingClientRect().height + 2;
+    let moving = false, to = from, raf = 0, lastY = y0;
+    const place = () => {
+      const lr = list.getBoundingClientRect(), dy = lastY - y0 + (list.scrollTop - sc0);
+      li.style.transform = `translateY(${dy}px)`;
+      to = Math.max(0, Math.min(rows.length - 1, from + Math.round(dy / h)));
+      rows.forEach((r, k) => { if (r === li) return; const shift = from < to && k > from && k <= to ? -h : from > to && k < from && k >= to ? h : 0; r.style.transform = shift ? `translateY(${shift}px)` : ''; });
+      // scroll the list when dragging near its edges
+      const edge = 40, v = lastY < lr.top + edge ? -12 : lastY > lr.bottom - edge ? 12 : 0;
+      if (v) { list.scrollTop += v; raf = requestAnimationFrame(place); } else raf = 0;
+    };
+    const sc0 = list.scrollTop;
+    const move = (ev) => {
+      lastY = ev.clientY;
+      if (!moving) { if (Math.abs(lastY - y0) < 5) return; moving = true; dragId = +li.dataset.id; li.classList.add('dragging'); list.classList.add('sorting'); li.setPointerCapture?.(e.pointerId); }
+      ev.preventDefault(); if (!raf) place();
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); cancelAnimationFrame(raf);
+      rows.forEach((r) => { r.style.transform = ''; }); li.classList.remove('dragging'); list.classList.remove('sorting'); dragId = null;
+      if (moving && to !== from) { const [it] = items.splice(from, 1); items.splice(to, 0, it); items.forEach((x) => { x.exact = null; x.start = null; }); draw(); }
+    };
+    window.addEventListener('pointermove', move, { passive: false }); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
   });
-  list.addEventListener('dragend', () => { dragId = null; list.querySelectorAll('.dragging,.drop-above,.drop-below').forEach((x) => x.classList.remove('dragging', 'drop-above', 'drop-below')); });
   $('mx-pick').addEventListener('click', () => $('mx-file').click());
 
   $('mx-file').addEventListener('change', (e) => { add(e.target.files); e.target.value = ''; });

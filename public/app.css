@@ -920,7 +920,7 @@ select option:checked{background-color:var(--accent);color:#fff}
 .mx-list{list-style:none;margin:0 0 12px;padding:6px;background:var(--card);border-radius:14px;max-height:55vh;overflow:auto;display:grid;gap:2px;counter-reset:mx}
 .mx-list li{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto auto auto;gap:6px;align-items:center;padding:3px 6px;border-radius:10px;counter-increment:mx}
 .mx-list li::before{content:counter(mx);min-width:22px;text-align:right;color:var(--mute);font-size:12px;font-variant-numeric:tabular-nums}
-.mx-list li{grid-template-columns:auto auto auto minmax(0,1fr) auto auto auto auto}
+.mx-list li{grid-template-columns:auto auto auto minmax(0,1fr) auto auto}
 .mx-at{font-variant-numeric:tabular-nums;font-weight:700;color:var(--accent);font-size:13px;min-width:54px}
 .mx-title{min-height:34px;padding:4px 10px;font-size:14px}.mx-dur{font-size:13px;font-variant-numeric:tabular-nums}
 .mx-opts{margin:6px 0 12px}.mx-opts label[hidden]{display:none!important}.mx-opts input[type=checkbox]{width:16px;height:16px;min-height:0;margin:0 4px 0 0}
@@ -972,3 +972,7 @@ select option:checked{background-color:var(--accent);color:#fff}
 .mx-dupetag{color:#c77700;font-size:12px}:root[data-theme=dark] .mx-dupetag{color:#ffb547}@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .mx-dupetag{color:#ffb547}}.mx-list li.dupe{background:rgba(255,159,10,.08)}
 .mx-resume{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px;padding:10px 14px;border-radius:14px;background:rgba(10,132,255,.12);font-size:14px;font-weight:600}.mx-resume[hidden]{display:none}.mx-resume button{min-height:34px;padding:0 14px;font-size:13px}
 .mx-backup{font-size:12px;margin:-6px 0 12px}
+.mx-list li{cursor:grab;user-select:none;touch-action:pan-y;transition:transform .15s ease}.mx-list li .mx-title{cursor:text;user-select:text}
+.mx-list.sorting li{transition:transform .15s ease}.mx-list.sorting{cursor:grabbing}.mx-list li.dragging{position:relative;z-index:3;transition:none;cursor:grabbing;opacity:1;background:var(--card);box-shadow:0 8px 24px rgba(0,0,0,.22)}
+.mx-grip{display:grid!important}@media(max-width:600px){.mx-list li{grid-template-columns:auto auto minmax(0,1fr) auto}.mx-list li .mx-grip{display:grid!important}}
+.mx-grip{touch-action:none;cursor:grab}
