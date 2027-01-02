@@ -61,3 +61,7 @@ YT_API_KEY=your-key npm start
 ```bash
 npm test
 ```
+
+## Third-party
+
+The Mix maker encodes MP3s in the browser with [LAME](https://lame.sourceforge.net/) via lamejs (`public/vendor/lame.min.js`, LGPL-3.0, unmodified).

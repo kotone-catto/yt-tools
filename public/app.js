@@ -1581,7 +1581,7 @@ $('top-out').addEventListener('click', (e) => {
 $('kit-tabs').addEventListener('click', (e) => {
   const b = e.target.closest('[data-kit]'); if (!b) return;
   document.querySelectorAll('#kit-tabs [data-kit]').forEach((x) => x.classList.toggle('on', x === b));
-  for (const k of ['seo', 'chapters', 'transcript', 'ypp']) $('kit-' + k).hidden = k !== b.dataset.kit;
+  for (const k of ['seo', 'chapters', 'transcript', 'mix', 'ypp']) $('kit-' + k).hidden = k !== b.dataset.kit;
 });
 const check = (ok, text, tip) => ({ ok, text, tip });
 // Title, description and tag checks, based on YouTube's own guidance and common SEO practice.
@@ -2244,7 +2244,7 @@ const liquid = (() => {
     $('fg-shots-card').hidden = !shots.length;
     $('fg-shots').innerHTML = shots.map((x, i) => `<div class="fg-shot"><img src="${x.url}" alt="Frame at ${fmtT(x.t)}">
       <div class="fg-cap"><b>${fmtT(x.t)}</b><span class="muted">${x.w}×${x.h} · ${x.ext.toUpperCase()} · ${x.blob.size > 1048576 ? (x.blob.size / 1048576).toFixed(1) + ' MB' : Math.round(x.blob.size / 1024) + ' KB'}</span></div>
-      <div class="fg-acts"><a class="copy" href="${x.url}" download="${esc(fileName(x))}">Download</a><button type="button" class="copy" data-fg-lab="${i}">Use in Thumbnail lab</button><button type="button" class="copy" data-fg-go="${i}">Go to frame</button><button type="button" class="copy" data-fg-del="${i}" aria-label="Remove">✕</button></div></div>`).join('');
+      <div class="fg-acts"><a class="copy" href="${x.url}" download="${esc(fileName(x))}">Download</a><button type="button" class="copy" data-fg-lab="${i}">Use in Thumbnail lab</button><button type="button" class="copy" data-fg-go="${i}">Go to frame</button><button type="button" class="copy" data-fg-del="${i}" aria-label="Remove">${ic('x')}</button></div></div>`).join('');
   }
   $('fg-shots').addEventListener('click', (e) => {
     const d = e.target.closest('[data-fg-del]'); if (d) { const [x] = shots.splice(+d.dataset.fgDel, 1); URL.revokeObjectURL(x.url); drawShots(); return; }
@@ -3065,4 +3065,338 @@ calc();
 drawSlots();
 drawPreviews();
 route();
+
+// ---------- Mix maker: many songs into one long file, with YouTube chapters ----------
+(() => {
+  if (!$('kit-mix')) return;
+  // icons: Lucide (lucide.dev, ISC licence), drawn inline in the site's line style
+  const IC = {"play": "<path d=\"M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z\"/>", "pause": "<rect x=\"14\" y=\"3\" width=\"5\" height=\"18\" rx=\"1\"/> <rect x=\"5\" y=\"3\" width=\"5\" height=\"18\" rx=\"1\"/>", "lock": "<rect width=\"18\" height=\"11\" x=\"3\" y=\"11\" rx=\"2\" ry=\"2\"/> <path d=\"M7 11V7a5 5 0 0 1 10 0v4\"/>", "unlock": "<rect width=\"18\" height=\"11\" x=\"3\" y=\"11\" rx=\"2\" ry=\"2\"/> <path d=\"M7 11V7a5 5 0 0 1 9.9-1\"/>", "reset": "<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/> <path d=\"M3 3v5h5\"/>", "reverb": "<path d=\"M16.247 7.761a6 6 0 0 1 0 8.478\"/> <path d=\"M19.075 4.933a10 10 0 0 1 0 14.134\"/> <path d=\"M4.925 19.067a10 10 0 0 1 0-14.134\"/> <path d=\"M7.753 16.239a6 6 0 0 1 0-8.478\"/> <circle cx=\"12\" cy=\"12\" r=\"2\"/>", "bass": "<rect width=\"16\" height=\"20\" x=\"4\" y=\"2\" rx=\"2\"/> <path d=\"M12 6h.01\"/> <circle cx=\"12\" cy=\"14\" r=\"4\"/> <path d=\"M12 14h.01\"/>", "d8": "<path d=\"M20.341 6.484A10 10 0 0 1 10.266 21.85\"/> <path d=\"M3.659 17.516A10 10 0 0 1 13.74 2.152\"/> <circle cx=\"12\" cy=\"12\" r=\"3\"/> <circle cx=\"19\" cy=\"5\" r=\"2\"/> <circle cx=\"5\" cy=\"19\" r=\"2\"/>", "muffle": "<path d=\"M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z\"/> <path d=\"M16 9a5 5 0 0 1 0 6\"/>", "fade": "<path d=\"M5 21v-6\"/> <path d=\"M12 21V9\"/> <path d=\"M19 21V3\"/>", "up": "<path d=\"m5 12 7-7 7 7\"/> <path d=\"M12 19V5\"/>", "down": "<path d=\"M12 5v14\"/> <path d=\"m19 12-7 7-7-7\"/>", "x": "<path d=\"M18 6 6 18\"/> <path d=\"m6 6 12 12\"/>", "grip": "<circle cx=\"9\" cy=\"12\" r=\"1\"/> <circle cx=\"9\" cy=\"5\" r=\"1\"/> <circle cx=\"9\" cy=\"19\" r=\"1\"/> <circle cx=\"15\" cy=\"12\" r=\"1\"/> <circle cx=\"15\" cy=\"5\" r=\"1\"/> <circle cx=\"15\" cy=\"19\" r=\"1\"/>"};
+  const ic = (k) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${IC[k]}</svg>`;
+  let items = [], seq = 0, busy = false;
+  const clock = (t) => { t = Math.max(0, Math.floor(t + 1e-6)); const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s2 = String(t % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${s2}` : `${m}:${s2}`; };
+  // A readable title from the file's own song info (MP3 ID3 tags), else from its name without the usual download clutter.
+  // Keep only "Artist - Title": drop download-site names and web addresses, quality labels, "(Official Audio)"-style tags,
+  // track numbers and file extensions. Real parts of a title (feat., Remix, Edit, VIP, Live) stay.
+  const SITE = /\b(?:www\.)?[a-z0-9-]+\.(?:com|net|org|io|cc|to|me|co|biz|info|xyz|site|live|app|pk|in|ru|top|club|fm|lol|link|click|cloud|ws|tv|mobi|audio|music)\b/gi;
+  const JUNKWORD = /\b(official|audio|video|lyrics?|lyric video|visuali[sz]er|music video|mv|copyright free( music)?|no ?copyright ?sounds|ncs release|ncs|monstercat release|free download|out now|full song|original mix|remaster(ed)?( \d{4})?|hq|hd|hi-?res|lossless|4k|8k|1080p|720p|480p|mp3|m4a|flac|wav|\d{2,3} ?kbps|\d{2,3}k|\d{2,3} ?kbit|kbps|y2mate|savefrom|ytmp3|yt1s|loader\.?to|mp3juices?|mp3skull|tubidy|snaptube|cnvmp3|ezmp3|spot(ify)?down(loader)?|spotdl|downloaded? (from|by|with|via)|download(ed)?|musify|my-?free-?mp3s?|mp3 ?download|converted|soundcloud|bandcamp|youtube|spotify)\b/i;
+  function cleanTitle(raw) {
+    let t = String(raw || '').replace(/\.(mp3|wav|m4a|flac|ogg|oga|aac|opus|webm|wma|aiff?)$/i, '');
+    t = t.replace(/_{2,}/g, ', ').replace(/_/g, ' ').replace(/[\u200B-\u200F\uFEFF]/g, '');
+    t = t.replace(SITE, ' ');
+    // bracketed tags that are all clutter: (Official Audio) [NCS Release] {320kbps} 【MP3】
+    t = t.replace(/[(\[{【「『]([^)\]}】」』]*)[)\]}】」』]/g, (m0, inner) => (!inner.trim() || JUNKWORD.test(inner) && (/^\s*original mix\s*$/i.test(inner) || !/\b(remix|edit|vip|mix|version|feat|ft|live|cover|acoustic|instrumental)\b/i.test(inner)) ? ' ' : m0));
+    // an NCS-style genre tag just before "NCS": "RUN IT BACK Techno NCS"
+    t = t.replace(/\b(tropical house|progressive house|future house|techno|house|deep house|bass house|dubstep|melodic dubstep|trap|edm|dnb|drum (?:and|&) bass|future bass|electronic|hardstyle|phonk|lo-?fi|chill|garage|glitch hop|drumstep|midtempo)\s+(?=ncs\b)/gi, '');
+    t = t.replace(/^\s*(?:track\s*)?\d{1,3}\s*[-.)_:]\s*/i, '').replace(/\s+/g, ' ').trim();
+    // " - " separated parts: keep the artist and title, drop parts that are only clutter
+    const parts = t.split(/\s+[-–—|~•·]\s+|\s+-(?=\S)|(?<=\S)-\s+/).map((x) => x.trim()).filter(Boolean);
+    const keep = parts.filter((x) => { const rest = x.replace(new RegExp(JUNKWORD.source, 'gi'), '').replace(/[^\p{L}\p{N}]+/gu, ''); return rest.length > 0; })
+      .map((x) => x.replace(new RegExp('\\s*\\b(?:' + JUNKWORD.source.slice(3, -3) + ')\\b\\s*$', 'gi'), '').replace(/\s*[-–—|,]+\s*$/, '').trim()).filter(Boolean);
+    return keep.join(' - ').replace(/\s{2,}/g, ' ').replace(/^[\s,.-]+|[\s,.-]+$/g, '').trim();
+  }
+  const cleanName = (name) => cleanTitle(name) || name.replace(/\.[a-z0-9]{2,5}$/i, '');
+  async function id3(file) {
+    try {
+      const b = new Uint8Array(await file.slice(0, 262144).arrayBuffer());
+      if (b[0] !== 73 || b[1] !== 68 || b[2] !== 51) return null;
+      const ver = b[3], size = ((b[6] & 127) << 21) | ((b[7] & 127) << 14) | ((b[8] & 127) << 7) | (b[9] & 127), tags = {};
+      const text = (d) => { const enc = d[0], body = d.subarray(1); try { return new TextDecoder(enc === 1 || enc === 2 ? (enc === 2 ? 'utf-16be' : 'utf-16') : enc === 3 ? 'utf-8' : 'latin1').decode(body).replace(/\0+$/g, '').replace(/\0/g, ' / ').trim(); } catch { return ''; } };
+      for (let o = 10; o + 10 < Math.min(b.length, size + 10);) {
+        const id = String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]); if (!/^[A-Z0-9]{4}$/.test(id)) break;
+        const len = ver >= 4 ? ((b[o + 4] & 127) << 21) | ((b[o + 5] & 127) << 14) | ((b[o + 6] & 127) << 7) | (b[o + 7] & 127) : (b[o + 4] << 24) | (b[o + 5] << 16) | (b[o + 6] << 8) | b[o + 7];
+        if (len <= 0 || o + 10 + len > b.length) break;
+        if (id === 'TIT2' || id === 'TPE1') tags[id] = text(b.subarray(o + 10, o + 10 + len));
+        o += 10 + len;
+      }
+      const title = cleanTitle(tags.TIT2), artist = cleanTitle(tags.TPE1);
+      if (!title) return null;
+      return artist && !title.toLowerCase().startsWith(artist.toLowerCase()) ? `${artist} - ${title}` : title;
+    } catch { return null; }
+  }
+  const metaDur = (file) => new Promise((res) => { const a = new Audio(), u = URL.createObjectURL(file); a.preload = 'metadata'; a.onloadedmetadata = () => { res(isFinite(a.duration) ? a.duration : 0); URL.revokeObjectURL(u); }; a.onerror = () => { res(0); URL.revokeObjectURL(u); }; a.src = u; });
+  async function add(files) {
+    // from a folder: its songs in name order (01, 02, … or A–Z); anything that isn't audio is skipped
+    const list = [...files].filter((f) => /^audio\//.test(f.type) || /\.(mp3|wav|m4a|flac|ogg|oga|aac|opus|webm)$/i.test(f.name))
+      .sort((a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name, undefined, { numeric: true, sensitivity: 'base' }));
+    if (!list.length) return;
+    for (const f of list) items.push({ id: ++seq, file: f, title: cleanName(f.name), dur: 0, exact: null });
+    draw();
+    await Promise.all(items.filter((x) => !x.dur).map(async (x) => { const [t, d] = await Promise.all([id3(x.file), metaDur(x.file)]); if (t) x.title = t; x.dur = d; }));
+    draw();
+  }
+  const snd = { lock: true, verb: false, bass: false, d8: false, muffle: false, fade: false };
+  function opts() {
+    const xf = items.length > 1 ? +$('mx-xf').value : 0, speed = +$('mx-speed').value, pitch = snd.lock ? speed : +$('mx-pitch').value;
+    return { xf, gap: xf || items.length < 2 ? 0 : +$('mx-gap').value, trim: $('mx-trim').checked, level: $('mx-level').checked, fmt: $('mx-fmt').value, bits: +$('mx-bits').value, rate: +$('mx-rate').value,
+      speed, pitch, vol: +$('mx-vol').value, verb: snd.verb ? 0.32 : 0, bass: snd.bass ? 8 : 0, d8: snd.d8, muffle: snd.muffle, fade: snd.fade };
+  }
+  const fxOn = (o) => o.speed !== 1 || o.pitch !== 1 || o.bass || o.d8 || o.verb || o.muffle;
+  const fxLabel = (o) => [o.speed > 1 && o.pitch > 1 ? 'Nightcore' : o.speed < 1 && o.pitch < 1 ? 'Slowed' : o.speed !== 1 ? (o.speed > 1 ? 'Sped Up' : 'Slowed') : o.pitch !== 1 ? (o.pitch > 1 ? 'Pitched Up' : 'Pitched Down') : '', o.verb && o.speed < 1 ? '+ Reverb' : o.verb ? 'Reverb' : '', o.bass ? 'Bass Boosted' : '', o.d8 ? '8D' : '', o.muffle ? 'Muffled' : ''].filter(Boolean).join(' ').replace(/^\+ /, '');
+  // Time-stretch (WSOLA): a new length without changing pitch. Overlapping slices of the song are laid down at the new pace,
+  // each nudged to where it lines up best with the last, so the sound stays smooth.
+  function stretch(L, R, f) {
+    if (Math.abs(f - 1) < 1e-3) return [L, R];
+    const N = 2048, Ho = 512, S = 256, len = L.length, outLen = Math.ceil(len * f), w = new Float32Array(N).map((_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N));
+    const oL = new Float32Array(outLen + N), oR = new Float32Array(outLen + N), nm = new Float32Array(outLen + N);
+    const D = 4, dm = new Float32Array(Math.ceil(len / D)); for (let i = 0; i < dm.length; i++) dm[i] = (L[i * D] + R[i * D]) * 0.5;
+    const C = 256; let prev = -1;
+    for (let o = 0; o < outLen; o += Ho) {
+      let pos = Math.min(Math.max(0, Math.round(o / f)), Math.max(0, len - N));
+      if (prev >= 0) { // line this slice up with the natural continuation of the last one
+        const nat = Math.min(prev + Ho, len - N), a0 = Math.floor(nat / D); let best = 0, bestV = -Infinity;
+        for (let dlt = -S; dlt <= S; dlt += D) { const b0 = Math.floor((pos + dlt) / D); if (b0 < 0 || (pos + dlt) > len - N) continue; let v = 0; for (let k = 0; k < C && a0 + k < dm.length && b0 + k < dm.length; k++) v += dm[a0 + k] * dm[b0 + k]; if (v > bestV) { bestV = v; best = dlt; } }
+        pos = Math.min(Math.max(0, pos + best), Math.max(0, len - N));
+      }
+      for (let k = 0; k < N && pos + k < len; k++) { oL[o + k] += L[pos + k] * w[k]; oR[o + k] += R[pos + k] * w[k]; nm[o + k] += w[k]; }
+      prev = pos;
+    }
+    for (let k = 0; k < outLen; k++) if (nm[k] > 1e-4) { oL[k] /= nm[k]; oR[k] /= nm[k]; }
+    return [oL.subarray(0, outLen), oR.subarray(0, outLen)];
+  }
+  // Effects, rendered in the browser's audio engine: pitch (playback rate), bass boost, muffle, 8D, reverb; then the time-stretch
+  // brings the length to the chosen speed (locked: no stretch, the classic Nightcore / slowed sound).
+  async function applyFx(L, R, rate, o) {
+    const n = Math.ceil(L.length / o.pitch) + (o.verb ? Math.round(rate * 2.6) : 0), off = new OfflineAudioContext(2, n, rate), b = off.createBuffer(2, L.length, rate); // room for the reverb to fade out
+    b.copyToChannel(L, 0); b.copyToChannel(R, 1);
+    const src = off.createBufferSource(); src.buffer = b; src.playbackRate.value = o.pitch; let node = src;
+    if (o.bass) { const sh = off.createBiquadFilter(); sh.type = 'lowshelf'; sh.frequency.value = 110; sh.gain.value = o.bass; node.connect(sh); node = sh; }
+    if (o.muffle) { const lp = off.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 650; lp.Q.value = 0.8; node.connect(lp); node = lp; }
+    if (o.d8) {
+      const mono = off.createGain(); mono.channelCount = 1; mono.channelCountMode = 'explicit'; mono.channelInterpretation = 'speakers';
+      const pan = off.createStereoPanner(), secs = n / rate, steps = Math.max(2, Math.ceil(secs * 20)), curve = new Float32Array(steps);
+      for (let k = 0; k < steps; k++) curve[k] = Math.sin((2 * Math.PI * (k / 20)) / 8) * 0.9; // one full circle every 8 s
+      pan.pan.setValueCurveAtTime(curve, 0, secs); node.connect(mono); mono.connect(pan); node = pan;
+    }
+    if (o.verb) {
+      const conv = off.createConvolver(); conv.buffer = room(off, rate); const wet = off.createGain(), dry = off.createGain(); wet.gain.value = o.verb * 0.5; dry.gain.value = 1 - o.verb * 0.35;
+      node.connect(conv); conv.connect(wet); wet.connect(off.destination); node.connect(dry); dry.connect(off.destination);
+    } else node.connect(off.destination);
+    src.start(); const r = await off.startRendering();
+    return stretch(r.getChannelData(0), r.getChannelData(1), o.pitch / o.speed);
+  }
+  // a generated room for the reverb
+  function room(ctx, rate) { const len = Math.round(rate * 2.6), ir = ctx.createBuffer(2, len, rate); for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let k = 0; k < len; k++) d[k] = (Math.random() * 2 - 1) * Math.pow(1 - k / len, 3.2); } return ir; }
+
+  // ---- live preview: hear the settings while moving the sliders ----
+  const PS_CODE = `class PS extends AudioWorkletProcessor{static get parameterDescriptors(){return[{name:'ratio',defaultValue:1,minValue:0.25,maxValue:4}]}
+constructor(){super();this.W=2048;this.S=8192;this.b=[new Float32Array(8192),new Float32Array(8192)];this.w=0;this.ph=0}
+process(ins,outs,p){const i=ins[0],o=outs[0];if(!i||!i.length)return true;const r=p.ratio[0],W=this.W,S=this.S;
+for(let n=0;n<o[0].length;n++){for(let c=0;c<o.length;c++)this.b[c][this.w]=(i[c]||i[0])[n];
+if(Math.abs(r-1)<1e-3){for(let c=0;c<o.length;c++)o[c][n]=(i[c]||i[0])[n]}else{this.ph=(this.ph+(1-r)/W+1)%1;const p1=this.ph,p2=(p1+.5)%1,g1=Math.sin(Math.PI*p1)**2,g2=Math.sin(Math.PI*p2)**2;
+for(let c=0;c<o.length;c++){const b=this.b[c],rd=(d)=>{let x=this.w-d;x=((x%S)+S)%S;const a=Math.floor(x),f=x-a;return b[a]*(1-f)+b[(a+1)%S]*f};o[c][n]=rd(p1*W+2)*g1+rd(p2*W+2)*g2}}
+this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
+  let pv = null, pvItem = null;
+  async function previewGraph() {
+    if (pv) return pv;
+    const ctx = new (window.AudioContext || window.webkitAudioContext)(), el = new Audio(); el.crossOrigin = 'anonymous';
+    const src = ctx.createMediaElementSource(el); let ps = null;
+    try { await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([PS_CODE], { type: 'text/javascript' }))); ps = new AudioWorkletNode(ctx, 'mx-ps', { outputChannelCount: [2] }); } catch {}
+    const bass = ctx.createBiquadFilter(); bass.type = 'lowshelf'; bass.frequency.value = 110;
+    const muf = ctx.createBiquadFilter(); muf.type = 'lowpass'; muf.Q.value = 0.8;
+    const stereo = ctx.createGain(), mono = ctx.createGain(); mono.channelCount = 1; mono.channelCountMode = 'explicit';
+    const pan = ctx.createStereoPanner(), lfo = ctx.createOscillator(), lfoAmt = ctx.createGain(); lfo.frequency.value = 1 / 8; lfoAmt.gain.value = 0.9; lfo.connect(lfoAmt); lfoAmt.connect(pan.pan); lfo.start();
+    const d8in = ctx.createGain(), mix = ctx.createGain(), conv = ctx.createConvolver(), wet = ctx.createGain(), dry = ctx.createGain(), vol = ctx.createGain();
+    conv.buffer = room(ctx, ctx.sampleRate);
+    (ps ? (src.connect(ps), ps) : src).connect(bass); bass.connect(muf);
+    muf.connect(stereo); stereo.connect(mix); muf.connect(d8in); d8in.connect(mono); mono.connect(pan); pan.connect(mix);
+    mix.connect(dry); dry.connect(vol); mix.connect(conv); conv.connect(wet); wet.connect(vol); vol.connect(ctx.destination);
+    pv = { ctx, el, ps, bass, muf, stereo, d8in, wet, dry, vol };
+    el.addEventListener('ended', () => { $('mx-play').innerHTML = ic('play'); });
+    return pv;
+  }
+  function previewApply() {
+    if (!pv) return; const o = opts(), t = pv.ctx.currentTime;
+    pv.el.preservesPitch = pv.el.mozPreservesPitch = pv.el.webkitPreservesPitch = !snd.lock; // locked: pitch moves with speed
+    pv.el.playbackRate = o.speed;
+    if (pv.ps) pv.ps.parameters.get('ratio').setValueAtTime(snd.lock ? 1 : o.pitch, t);
+    pv.bass.gain.setTargetAtTime(o.bass, t, 0.03); pv.muf.frequency.setTargetAtTime(o.muffle ? 650 : 20000, t, 0.03);
+    pv.stereo.gain.setTargetAtTime(o.d8 ? 0 : 1, t, 0.03); pv.d8in.gain.setTargetAtTime(o.d8 ? 1 : 0, t, 0.03);
+    pv.wet.gain.setTargetAtTime(o.verb * 0.5, t, 0.03); pv.dry.gain.setTargetAtTime(1 - o.verb * 0.35, t, 0.03);
+    pv.vol.gain.setTargetAtTime(Math.pow(o.vol / 50, 2), t, 0.03);
+  }
+  function previewSong(x) {
+    pvItem = x; $('mx-prevname').textContent = x ? `Preview: ${x.title}` : '';
+    if (pv) { pv.el.pause(); $('mx-play').innerHTML = ic('play'); if (pv.url) URL.revokeObjectURL(pv.url); pv.url = null; }
+  }
+  $('mx-play').addEventListener('click', async () => {
+    if (!items.length) return; const g = await previewGraph(); if (g.ctx.state === 'suspended') await g.ctx.resume();
+    if (!pvItem || !items.includes(pvItem)) previewSong(items[0]);
+    if (!g.url) { g.url = URL.createObjectURL(pvItem.file); g.el.src = g.url; }
+    if (g.el.paused) { previewApply(); await g.el.play(); $('mx-play').innerHTML = ic('pause'); } else { g.el.pause(); $('mx-play').innerHTML = ic('play'); }
+  });
+  const showSound = () => {
+    const sp = +$('mx-speed').value; if (snd.lock) $('mx-pitch').value = String(sp);
+    $('mx-speed-v').textContent = sp.toFixed(2) + '×'; $('mx-pitch-v').textContent = (+$('mx-pitch').value).toFixed(2) + '×'; $('mx-vol-v').textContent = $('mx-vol').value;
+    $('mx-lock').innerHTML = ic(snd.lock ? 'lock' : 'unlock'); $('mx-lock').classList.toggle('on', snd.lock); $('mx-lock').setAttribute('aria-pressed', String(snd.lock));
+    document.querySelectorAll('[data-mxt]').forEach((b) => { const on = !!snd[b.dataset.mxt]; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    $('mx-soundnote').textContent = snd.lock ? 'Locked: speed and pitch move together (the classic Nightcore / slowed sound). Unlock the lock to change one without the other.' : 'Unlocked: speed changes keep the pitch, and pitch changes keep the speed.';
+    items.forEach((x) => { x.exact = null; }); previewApply(); if (items.length) draw();
+  };
+  $('mx-sound').addEventListener('input', (e) => { if (e.target.id === 'mx-pitch' && snd.lock) { $('mx-speed').value = e.target.value; } showSound(); });
+  $('mx-sound').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b || b.id === 'mx-play') return;
+    if (b.id === 'mx-lock') { snd.lock = !snd.lock; if (snd.lock) $('mx-pitch').value = $('mx-speed').value; }
+    else if (b.dataset.mxt) snd[b.dataset.mxt] = !snd[b.dataset.mxt];
+    else if (b.dataset.mxreset) $('mx-' + b.dataset.mxreset).value = '1';
+    else if (b.dataset.mxp) {
+      const P = { normal: [1, 1, true, {}], nightcore: [1.25, 1.25, true, {}], slowed: [0.8, 0.8, true, { verb: true }], bass: [1, 1, true, { bass: true }], '8d': [1, 1, true, { d8: true }] }[b.dataset.mxp];
+      $('mx-speed').value = String(P[0]); $('mx-pitch').value = String(P[1]); snd.lock = P[2]; Object.assign(snd, { verb: false, bass: false, d8: false, muffle: false, fade: snd.fade }, P[3]);
+    }
+    showSound();
+  });
+  // start times: each song starts where its crossfade (or the gap before it) starts
+  function starts(useExact) {
+    const o = opts(); let t = 0; return items.map((x, i) => { const s0 = t, d = (useExact && x.exact) || (x.dur || 0) / o.speed; t += d + o.gap - (i + 1 < items.length ? Math.min(o.xf, d / 3) : 0); return s0; });
+  }
+  function chapters() {
+    const st = starts(true), o = opts(), len = (x) => x.exact || (x.dur || 0) / o.speed; const total = items.reduce((a, x, i) => a + len(x) - (i ? Math.min(o.xf, len(x) / 3) : 0) + (i ? o.gap : 0), 0);
+    const single = items.length === 1; $('mx-chbox').hidden = single; $('mx-make').textContent = single ? (fxOn(o) ? `Make it ${fxLabel(o)}` : 'Make the file') : 'Make the mix';
+    $('mx-xf').closest('label').hidden = single; $('mx-gap-wrap').hidden = single || o.xf !== 0 || $('mx-xf').value !== '0';
+    $('mx-name').placeholder = single ? `${items[0].title}${fxOn(o) ? ` (${fxLabel(o)})` : ''}` : 'e.g. Late night study mix';
+    const lines = items.map((x, i) => `${clock(st[i])} ${x.title}`);
+    const exact = items.length && items.every((x) => x.exact);
+    const notes = [];
+    if (items.length < 3) notes.push('YouTube needs at least 3 chapters.');
+    if (items.some((x) => (x.exact || x.dur) && (x.exact || x.dur) < 10)) notes.push('Every chapter must be at least 10 seconds long, so very short tracks won’t work as chapters.');
+    $('mx-ch').value = lines.join('\n');
+    $('mx-chnote').textContent = [exact ? 'Exact times from the finished mix. Paste these into your video’s description.' : 'Times so far come from the song lengths; after “Make the mix” they’re exact (trimmed silence included).', ...notes].join(' ');
+    // target length: how full the mix is, and about how many more songs it needs (at these songs' average length)
+    const gsel = $('mx-goal').value, goal = gsel === 'custom' ? Math.max(0, +$('mx-goal-own').value || 0) * 60 : +gsel;
+    $('mx-goal-own-wrap').hidden = gsel !== 'custom';
+    const bar = $('mx-bar'), gt = $('mx-goaltext'); bar.hidden = !goal;
+    if (goal) {
+      const known = items.filter((x) => x.exact || x.dur), avg = known.length ? known.reduce((a, x) => a + (x.exact || x.dur), 0) / known.length - (o.xf ? Math.min(o.xf, 10) : -o.gap) : 0, left = goal - total;
+      const pct = Math.min(100, (total / goal) * 100); bar.querySelector('i').style.width = pct + '%'; bar.setAttribute('aria-valuenow', String(Math.round(pct))); bar.classList.toggle('full', left <= 0);
+      gt.textContent = left > 0 ? `${clock(total)} of ${clock(goal)} · ${clock(left)} to go${avg > 0 ? ` · about ${Math.ceil(left / avg)} more song${Math.ceil(left / avg) === 1 ? '' : 's'}` : ''}` : `${clock(total)} · target of ${clock(goal)} reached${left < -1 ? ` (${clock(-left)} over)` : ''}`;
+    } else gt.textContent = '';
+    const mins = total / 60, rate = o.rate, mb = { mp3: (320 / 8) * total / 1000, wav: (rate * 2 * (o.bits / 8) * total) / 1e6 };
+    $('mx-size').textContent = total ? `about ${clock(total)} long · ${o.fmt === 'wav' ? '' : `MP3 ≈ ${Math.round(mb.mp3)} MB`}${o.fmt === 'both' ? ' · ' : ''}${o.fmt === 'mp3' ? '' : `WAV ≈ ${mb.wav > 1000 ? (mb.wav / 1000).toFixed(1) + ' GB' : Math.round(mb.wav) + ' MB'}`}` : '';
+    return { mins };
+  }
+  function draw() {
+    $('mx-body').hidden = !items.length;
+    $('mx-count').textContent = `${items.length} song${items.length === 1 ? '' : 's'} · click a title to rename it`;
+    const st = starts(true);
+    $('mx-list').innerHTML = items.map((x, i) => `<li data-id="${x.id}" draggable="true"><span class="mx-grip" title="Drag to move" aria-hidden="true">${ic('grip')}</span><span class="mx-at">${clock(st[i])}</span><input class="mx-title" data-mx-title="${x.id}" value="${esc(x.title)}" aria-label="Song title" title="Click to rename"><span class="mx-dur muted">${x.dur ? clock(x.exact || x.dur) : '…'}</span>
+      <button type="button" class="ly-n" data-mx-prev="${x.id}" aria-label="Preview this song" title="Preview this song with the sound settings">${ic('play')}</button><button type="button" class="ly-n" data-mx-up="${x.id}" aria-label="Move up"${i ? '' : ' disabled'}>${ic('up')}</button><button type="button" class="ly-n" data-mx-down="${x.id}" aria-label="Move down"${i + 1 < items.length ? '' : ' disabled'}>${ic('down')}</button><button type="button" class="ly-n" data-mx-del="${x.id}" aria-label="Remove">${ic('x')}</button></li>`).join('');
+    chapters();
+  }
+  const move = (id, by) => { const i = items.findIndex((x) => x.id === id), j = i + by; if (i < 0 || j < 0 || j >= items.length) return; [items[i], items[j]] = [items[j], items[i]]; items.forEach((x) => { x.exact = null; }); draw(); };
+  // drag a song to a new place in the list
+  let dragId = null; const list = $('mx-list');
+  list.addEventListener('dragstart', (e) => { const li = e.target.closest('li'); if (!li || busy || e.target.closest('input')) { e.preventDefault(); return; } dragId = +li.dataset.id; li.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(dragId)); });
+  list.addEventListener('dragover', (e) => { if (dragId == null) return; e.preventDefault(); const li = e.target.closest('li'); list.querySelectorAll('.drop-above,.drop-below').forEach((x) => x.classList.remove('drop-above', 'drop-below')); if (li && +li.dataset.id !== dragId) { const r = li.getBoundingClientRect(); li.classList.add(e.clientY < r.top + r.height / 2 ? 'drop-above' : 'drop-below'); } });
+  list.addEventListener('drop', (e) => {
+    if (dragId == null) return; e.preventDefault(); e.stopPropagation();
+    const li = e.target.closest('li'), from = items.findIndex((x) => x.id === dragId);
+    if (li && from >= 0 && +li.dataset.id !== dragId) {
+      const [it] = items.splice(from, 1); let to = items.findIndex((x) => x.id === +li.dataset.id); const r = li.getBoundingClientRect(); if (e.clientY >= r.top + r.height / 2) to++;
+      items.splice(to, 0, it); items.forEach((x) => { x.exact = null; });
+    }
+    dragId = null; draw();
+  });
+  list.addEventListener('dragend', () => { dragId = null; list.querySelectorAll('.dragging,.drop-above,.drop-below').forEach((x) => x.classList.remove('dragging', 'drop-above', 'drop-below')); });
+  $('mx-pick').addEventListener('click', () => $('mx-file').click());
+
+  $('mx-file').addEventListener('change', (e) => { add(e.target.files); e.target.value = ''; });
+  const drop = $('mx-drop');
+  drop.addEventListener('dragover', (e) => { if (dragId != null) return; e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  // a dropped folder: read every file inside it (and its subfolders)
+  const readEntry = (en) => new Promise((res) => {
+    if (en.isFile) return en.file((f) => { try { Object.defineProperty(f, 'webkitRelativePath', { value: en.fullPath.replace(/^\//, '') }); } catch {} res([f]); }, () => res([]));
+    if (!en.isDirectory) return res([]);
+    const r = en.createReader(), all = []; const more = () => r.readEntries(async (ents) => { if (!ents.length) { res((await Promise.all(all.map(readEntry))).flat()); return; } all.push(...ents); more(); }, () => res([])); more();
+  });
+  drop.addEventListener('drop', async (e) => {
+    e.preventDefault(); drop.classList.remove('over');
+    const ents = [...(e.dataTransfer.items || [])].map((it) => it.webkitGetAsEntry?.()).filter(Boolean);
+    add(ents.some((x) => x.isDirectory) ? (await Promise.all(ents.map(readEntry))).flat() : e.dataTransfer.files);
+  });
+  $('kit-mix').addEventListener('click', (e) => {
+    if (busy) return;
+    const t = e.target.closest('button'); if (!t) return;
+    if (t.dataset.mxPrev) { previewSong(items.find((y) => y.id === +t.dataset.mxPrev)); $('mx-play').click(); return; }
+    if (t.dataset.mxUp) move(+t.dataset.mxUp, -1); else if (t.dataset.mxDown) move(+t.dataset.mxDown, 1);
+    else if (t.dataset.mxDel) { items = items.filter((x) => x.id !== +t.dataset.mxDel); draw(); }
+    else if (t.dataset.mx === 'sort') { items.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' })); items.forEach((x) => { x.exact = null; }); draw(); }
+    else if (t.dataset.mx === 'shuffle') { for (let i = items.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [items[i], items[j]] = [items[j], items[i]]; } items.forEach((x) => { x.exact = null; }); draw(); }
+    else if (t.dataset.mx === 'clear') { items = []; $('mx-out').innerHTML = ''; draw(); }
+    else if (t.dataset.mx === 'copy') navigator.clipboard?.writeText($('mx-ch').value).then(() => { t.textContent = 'Copied'; setTimeout(() => { t.textContent = 'Copy'; }, 1500); });
+  });
+  $('kit-mix').addEventListener('input', (e) => { if (e.target.id === 'mx-goal-own') return chapters(); const id = e.target.dataset?.mxTitle; if (id) { const x = items.find((y) => y.id === +id); if (x) { x.title = e.target.value; chapters(); } } });
+  $('kit-mix').addEventListener('change', (e) => {
+    if (e.target.id === 'mx-xf') $('mx-gap-wrap').hidden = e.target.value !== '0';
+    if (e.target.id === 'mx-fmt') $('mx-bits-wrap').hidden = e.target.value === 'mp3';
+    if (/^mx-(xf|gap|trim|level|rate|speed|bass|8d|verb)$/.test(e.target.id)) items.forEach((x) => { x.exact = null; });
+    if (e.target.id === 'mx-goal-own') chapters();
+    if (/^mx-/.test(e.target.id)) draw();
+  });
+
+  // ---- making the mix: one song at a time (so even 50 songs fit in memory), encoded in a background worker ----
+  $('mx-make').addEventListener('click', async () => {
+    if (busy || !items.length) return;
+    if (pv) { pv.el.pause(); $('mx-play').innerHTML = ic('play'); }
+    const o = opts(), out = $('mx-out'); busy = true; $('mx-make').disabled = true;
+    const est = items.reduce((a, x) => a + (x.dur || 0), 0);
+    if (o.fmt !== 'mp3' && o.rate * 2 * (o.bits / 8) * est > 3.9e9) { out.innerHTML = '<p class="err">That’s too long for one WAV file (over 4 GB). Pick 16-bit, fewer songs, or MP3.</p>'; busy = false; $('mx-make').disabled = false; return; }
+    const worker = new Worker('/mix-worker.js'); let waiting = new Map(), wid = 0;
+    worker.onmessage = (e) => { if (e.data.type === 'done') { waiting.get(e.data.id)?.(); waiting.delete(e.data.id); } };
+    const send = (L, R) => new Promise((res) => { const id = ++wid; waiting.set(id, res); worker.postMessage({ type: 'pcm', id, L, R }, [L.buffer, R.buffer]); });
+    worker.postMessage({ type: 'init', rate: o.rate, kbps: o.fmt === 'wav' ? 0 : 320, wav: o.fmt !== 'mp3', bits: o.bits });
+    const ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: o.rate });
+    let tail = null, pos = 0; const t0 = Date.now(); let failed = [];
+    const status = (i, what) => { out.innerHTML = `<p class="muted">${what} · song ${i + 1} of ${items.length}</p><div class="gbar"><i style="width:${(i / items.length) * 100}%"></i></div>`; };
+    const sendAll = async (L, R) => { for (let i = 0; i < L.length; i += 1 << 20) { const a = L.slice(i, i + (1 << 20)), b = R.slice(i, i + (1 << 20)); pos += a.length; await send(a, b); } };
+    for (let i = 0; i < items.length; i++) {
+      const x = items[i]; status(i, `Mixing “${esc(x.title)}”`);
+      let buf; try { buf = await ctx.decodeAudioData(await x.file.arrayBuffer()); } catch { failed.push(x.title); x.exact = 0; continue; }
+      let L = buf.getChannelData(0), R = buf.numberOfChannels > 1 ? buf.getChannelData(1) : buf.getChannelData(0);
+      // trim silence (below about -50 dB) at both ends, keeping a short breath
+      if (o.trim) { const th = 0.003; let a = 0, z = L.length - 1; while (a < z && Math.abs(L[a]) < th && Math.abs(R[a]) < th) a++; while (z > a && Math.abs(L[z]) < th && Math.abs(R[z]) < th) z--; a = Math.max(0, a - Math.round(0.05 * o.rate)); z = Math.min(L.length, z + Math.round(0.3 * o.rate)); L = L.subarray(a, z); R = R.subarray(a, z); }
+      if (fxOn(o)) [L, R] = await applyFx(L, R, o.rate, o);
+      // even out loudness: bring each song's average level to the same target, never clipping
+      let g = 1;
+      if (o.level) { let e2 = 0, n = 0, pk = 0; for (let k = 0; k < L.length; k += 4) { const v = (Math.abs(L[k]) + Math.abs(R[k])) / 2; if (v > 0.01) { e2 += v * v; n++; } pk = Math.max(pk, Math.abs(L[k]), Math.abs(R[k])); } const rms = n ? Math.sqrt(e2 / n) : 0; if (rms > 0) g = Math.min(4, Math.max(0.25, 0.2 / rms)); if (pk * g > 0.98) g = 0.98 / Math.max(pk, 1e-6); }
+      else { let pk = 0; for (let k = 0; k < L.length; k += 2) pk = Math.max(pk, Math.abs(L[k]), Math.abs(R[k])); if (pk > 0.98) g = 0.98 / pk; } // effects can push it over: never clip
+      g *= Math.pow(o.vol / 50, 2); // volume: 50 = as it is
+      { let pk = 0; for (let k = 0; k < L.length; k += 2) pk = Math.max(pk, Math.abs(L[k]), Math.abs(R[k])); if (pk * g > 0.98) g = 0.98 / pk; } // never clip
+      const len = L.length, xf = i ? Math.min(Math.round(o.xf * o.rate), Math.floor(len / 3), tail ? tail[0].length : 0) : 0;
+      const Lg = new Float32Array(len), Rg = new Float32Array(len); for (let k = 0; k < len; k++) { Lg[k] = L[k] * g; Rg[k] = R[k] * g; }
+      // Fade: in at the very start of the mix, out at the very end
+      if (o.fade) { const F = Math.min(Math.round(3 * o.rate), Math.floor(len / 3)); if (i === 0) for (let k = 0; k < F; k++) { const f = k / F; Lg[k] *= f; Rg[k] *= f; } if (i === items.length - 1) for (let k = 0; k < F; k++) { const f = k / F; Lg[len - 1 - k] *= f; Rg[len - 1 - k] *= f; } }
+      buf = null;
+      if (i && o.gap) await sendAll(new Float32Array(Math.round(o.gap * o.rate)), new Float32Array(Math.round(o.gap * o.rate)));
+      let startAt;
+      if (tail && xf) {
+        // equal-power crossfade: the end of the last song under the start of this one
+        const tl = tail[0].length, pre = tl - xf; if (pre > 0) await sendAll(tail[0].slice(0, pre), tail[1].slice(0, pre));
+        startAt = pos;
+        const mL = new Float32Array(xf), mR = new Float32Array(xf);
+        for (let k = 0; k < xf; k++) { const f = k / xf, fi = Math.sin((f * Math.PI) / 2), fo = Math.cos((f * Math.PI) / 2); mL[k] = tail[0][pre + k] * fo + Lg[k] * fi; mR[k] = tail[1][pre + k] * fo + Rg[k] * fi; }
+        await sendAll(mL, mR);
+      } else { if (tail) await sendAll(tail[0], tail[1]); startAt = pos; }
+      // keep the end of this song back for the next crossfade
+      const keep = i + 1 < items.length ? Math.min(Math.round(o.xf * o.rate), Math.floor(len / 3)) : 0;
+      await sendAll(Lg.slice(xf, len - keep), Rg.slice(xf, len - keep));
+      tail = keep ? [Lg.slice(len - keep), Rg.slice(len - keep)] : null;
+      x.start = startAt / o.rate; x.exact = len / o.rate;
+    }
+    if (tail) await sendAll(tail[0], tail[1]);
+    ctx.close?.();
+    status(items.length - 1, o.fmt === 'wav' ? 'Finishing the WAV file' : 'Finishing the MP3 (the encoder catches up)');
+    const res = await new Promise((r) => { worker.onmessage = (e) => { if (e.data.type === 'result') r(e.data); else if (e.data.type === 'done') { waiting.get(e.data.id)?.(); waiting.delete(e.data.id); } }; worker.postMessage({ type: 'end' }); });
+    worker.terminate();
+    // exact chapters from where each song really started in the file
+    const lines = items.filter((x) => x.exact).map((x) => `${clock(x.start)} ${x.title}`);
+    $('mx-ch').value = lines.join('\n'); busy = false; $('mx-make').disabled = false;
+    const base = ($('mx-name').value.trim() || (items.length === 1 ? `${items[0].title}${fxOn(o) ? ` (${fxLabel(o)})` : ''}` : `mix${fxOn(o) ? ` (${fxLabel(o)})` : ''}`)).replace(/[\\/:*?"<>|]+/g, '').slice(0, 80) || 'mix', total = pos / o.rate;
+    const link = (blob, ext, label) => { const u = URL.createObjectURL(blob); return `<a class="btn-dl" href="${u}" download="${esc(base)}.${ext}">Download ${label} (${blob.size > 1e9 ? (blob.size / 1e9).toFixed(2) + ' GB' : Math.round(blob.size / 1e6) + ' MB'})</a>`; };
+    out.innerHTML = `<p class="tr-sum"><span class="pill monetized">${items.length === 1 ? 'Ready' : 'Mix ready'}</span> <span class="muted">${clock(total)} long · ${items.length === 1 ? esc(items[0].title) : `${lines.length} songs`}${fxOn(o) ? ` · ${esc(fxLabel(o))}` : ''} · made in ${Math.round((Date.now() - t0) / 1000)} s${failed.length ? ` · couldn’t read: ${esc(failed.join(', '))}` : ''}</span></p>
+      <audio controls preload="metadata" src="${URL.createObjectURL(res.mp3 || res.wav)}" class="mx-player"></audio>
+      <div class="mx-dls">${res.mp3 ? link(res.mp3, 'mp3', 'MP3 · 320 kbps') : ''}${res.wav ? link(res.wav, 'wav', `WAV · ${o.bits}-bit`) : ''}${items.length > 1 ? `<a class="btn-dl ghost" href="${URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/plain' }))}" download="${esc(base)} - chapters.txt">Download chapters (.txt)</a>` : ''}</div>`;
+    const st = starts(true); $('mx-list').querySelectorAll('.mx-at').forEach((el, i) => { if (items[i]?.exact) el.textContent = clock(items[i].start); });
+    $('mx-chnote').textContent = 'Exact times from the finished mix. Paste these into your video’s description.';
+  });
+})();
 }
