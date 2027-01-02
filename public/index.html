@@ -232,6 +232,7 @@
       <button type="button" id="mx-pick">Add songs</button>
       <p class="muted" id="mx-hint">or drop songs or a whole folder here · in the window, Ctrl+A (⌘A on Mac) picks every song in a folder · add more any time</p>
     </div>
+    <p class="mx-dupe" id="mx-dupe" hidden><span id="mx-dupe-text"></span> <button type="button" class="ghost" data-mx="dupe-add">Add anyway</button><button type="button" class="ghost" data-mx="dupe-ok">OK</button></p>
     <div id="mx-body" hidden>
       <div class="mx-tools"><span class="muted" id="mx-count"></span><button type="button" class="ghost" data-mx="sort">Sort A–Z</button><button type="button" class="ghost" data-mx="shuffle">Shuffle</button><button type="button" class="ghost" data-mx="clear">Remove all</button></div>
       <div class="mx-target"><label>Target length<select id="mx-goal"><option value="0">No target</option><option value="1800">30 minutes</option><option value="3600" selected>1 hour</option><option value="5400">1 hour 30</option><option value="7200">2 hours</option><option value="9000">2 hours 30</option><option value="10800">3 hours</option><option value="custom">Other…</option></select></label><label id="mx-goal-own-wrap" hidden>Minutes<input id="mx-goal-own" type="number" min="1" max="1200" step="1" value="90"></label>

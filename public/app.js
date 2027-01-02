@@ -3072,7 +3072,7 @@ route();
   // icons: Lucide (lucide.dev, ISC licence), drawn inline in the site's line style
   const IC = {"play": "<path d=\"M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z\"/>", "pause": "<rect x=\"14\" y=\"3\" width=\"5\" height=\"18\" rx=\"1\"/> <rect x=\"5\" y=\"3\" width=\"5\" height=\"18\" rx=\"1\"/>", "lock": "<rect width=\"18\" height=\"11\" x=\"3\" y=\"11\" rx=\"2\" ry=\"2\"/> <path d=\"M7 11V7a5 5 0 0 1 10 0v4\"/>", "unlock": "<rect width=\"18\" height=\"11\" x=\"3\" y=\"11\" rx=\"2\" ry=\"2\"/> <path d=\"M7 11V7a5 5 0 0 1 9.9-1\"/>", "reset": "<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/> <path d=\"M3 3v5h5\"/>", "reverb": "<path d=\"M16.247 7.761a6 6 0 0 1 0 8.478\"/> <path d=\"M19.075 4.933a10 10 0 0 1 0 14.134\"/> <path d=\"M4.925 19.067a10 10 0 0 1 0-14.134\"/> <path d=\"M7.753 16.239a6 6 0 0 1 0-8.478\"/> <circle cx=\"12\" cy=\"12\" r=\"2\"/>", "bass": "<rect width=\"16\" height=\"20\" x=\"4\" y=\"2\" rx=\"2\"/> <path d=\"M12 6h.01\"/> <circle cx=\"12\" cy=\"14\" r=\"4\"/> <path d=\"M12 14h.01\"/>", "d8": "<path d=\"M20.341 6.484A10 10 0 0 1 10.266 21.85\"/> <path d=\"M3.659 17.516A10 10 0 0 1 13.74 2.152\"/> <circle cx=\"12\" cy=\"12\" r=\"3\"/> <circle cx=\"19\" cy=\"5\" r=\"2\"/> <circle cx=\"5\" cy=\"19\" r=\"2\"/>", "muffle": "<path d=\"M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z\"/> <path d=\"M16 9a5 5 0 0 1 0 6\"/>", "fade": "<path d=\"M5 21v-6\"/> <path d=\"M12 21V9\"/> <path d=\"M19 21V3\"/>", "up": "<path d=\"m5 12 7-7 7 7\"/> <path d=\"M12 19V5\"/>", "down": "<path d=\"M12 5v14\"/> <path d=\"m19 12-7 7-7-7\"/>", "x": "<path d=\"M18 6 6 18\"/> <path d=\"m6 6 12 12\"/>", "grip": "<circle cx=\"9\" cy=\"12\" r=\"1\"/> <circle cx=\"9\" cy=\"5\" r=\"1\"/> <circle cx=\"9\" cy=\"19\" r=\"1\"/> <circle cx=\"15\" cy=\"12\" r=\"1\"/> <circle cx=\"15\" cy=\"5\" r=\"1\"/> <circle cx=\"15\" cy=\"19\" r=\"1\"/>"};
   const ic = (k) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${IC[k]}</svg>`;
-  let items = [], seq = 0, busy = false;
+  let items = [], seq = 0, busy = false, lastSkipped = [];
   const clock = (t) => { t = Math.max(0, Math.floor(t + 1e-6)); const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s2 = String(t % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${s2}` : `${m}:${s2}`; };
   // A readable title from the file's own song info (MP3 ID3 tags), else from its name without the usual download clutter.
   // Keep only "Artist - Title": drop download-site names and web addresses, quality labels, "(Official Audio)"-style tags,
@@ -3087,7 +3087,8 @@ route();
     t = t.replace(/[(\[{【「『]([^)\]}】」』]*)[)\]}】」』]/g, (m0, inner) => (!inner.trim() || JUNKWORD.test(inner) && (/^\s*original mix\s*$/i.test(inner) || !/\b(remix|edit|vip|mix|version|feat|ft|live|cover|acoustic|instrumental)\b/i.test(inner)) ? ' ' : m0));
     // an NCS-style genre tag just before "NCS": "RUN IT BACK Techno NCS"
     t = t.replace(/\b(tropical house|progressive house|future house|techno|house|deep house|bass house|dubstep|melodic dubstep|trap|edm|dnb|drum (?:and|&) bass|future bass|electronic|hardstyle|phonk|lo-?fi|chill|garage|glitch hop|drumstep|midtempo)\s+(?=ncs\b)/gi, '');
-    t = t.replace(/^\s*(?:track\s*)?\d{1,3}\s*[-.)_:]\s*/i, '').replace(/\s+/g, ' ').trim();
+    // track numbers: '07 - ', '3. ', 'Track 12 ', and '01 ' with a leading zero (so '50 Cent' stays)
+    t = t.replace(/^\s*(?:track\s*\d{1,3}|0\d{1,2}|\d{1,3}(?=\s*[-.)_:]))\s*[-.)_:]?\s*/i, '').replace(/\s+/g, ' ').trim();
     // " - " separated parts: keep the artist and title, drop parts that are only clutter
     const parts = t.split(/\s+[-–—|~•·]\s+|\s+-(?=\S)|(?<=\S)-\s+/).map((x) => x.trim()).filter(Boolean);
     const keep = parts.filter((x) => { const rest = x.replace(new RegExp(JUNKWORD.source, 'gi'), '').replace(/[^\p{L}\p{N}]+/gu, ''); return rest.length > 0; })
@@ -3114,12 +3115,16 @@ route();
     } catch { return null; }
   }
   const metaDur = (file) => new Promise((res) => { const a = new Audio(), u = URL.createObjectURL(file); a.preload = 'metadata'; a.onloadedmetadata = () => { res(isFinite(a.duration) ? a.duration : 0); URL.revokeObjectURL(u); }; a.onerror = () => { res(0); URL.revokeObjectURL(u); }; a.src = u; });
-  async function add(files) {
+  async function add(files, force = false) {
     // from a folder: its songs in name order (01, 02, … or A–Z); anything that isn't audio is skipped
     const list = [...files].filter((f) => /^audio\//.test(f.type) || /\.(mp3|wav|m4a|flac|ogg|oga|aac|opus|webm)$/i.test(f.name))
       .sort((a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name, undefined, { numeric: true, sensitivity: 'base' }));
     if (!list.length) return;
-    for (const f of list) items.push({ id: ++seq, file: f, title: cleanName(f.name), dur: 0, exact: null });
+    // the same file again (same name and size) is skipped, unless asked to add it anyway
+    const key = (f) => `${f.name}|${f.size}`, have = new Set(items.map((x) => key(x.file))), skipped = [];
+    for (const f of list) { if (!force && have.has(key(f))) { skipped.push(f); continue; } have.add(key(f)); items.push({ id: ++seq, file: f, title: cleanName(f.name), dur: 0, exact: null }); }
+    lastSkipped = skipped; $('mx-dupe').hidden = !skipped.length;
+    if (skipped.length) $('mx-dupe-text').textContent = `Already in the list, so not added again: ${skipped.slice(0, 3).map((f) => cleanName(f.name)).join(', ')}${skipped.length > 3 ? ` and ${skipped.length - 3} more` : ''}.`;
     draw();
     await Promise.all(items.filter((x) => !x.dur).map(async (x) => { const [t, d] = await Promise.all([id3(x.file), metaDur(x.file)]); if (t) x.title = t; x.dur = d; }));
     draw();
@@ -3286,8 +3291,9 @@ this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
     $('mx-body').hidden = !items.length;
     if (!busy && lastMix && !items.every((x) => x.exact)) { $('mx-sound').hidden = true; lastMix = null; previewSong(null); }
     $('mx-count').textContent = `${items.length} song${items.length === 1 ? '' : 's'} · click a title to rename it`;
-    const st = starts(true);
-    $('mx-list').innerHTML = items.map((x, i) => `<li data-id="${x.id}" draggable="true"><span class="mx-grip" title="Drag to move" aria-hidden="true">${ic('grip')}</span><span class="mx-at">${clock(st[i])}</span><input class="mx-title" data-mx-title="${x.id}" value="${esc(x.title)}" aria-label="Song title" title="Click to rename"><span class="mx-dur muted">${x.dur ? clock(x.exact || x.dur) : '…'}</span>
+    const st = starts(true), tkey = (t) => fold(t).replace(/[^\p{L}\p{N}]+/gu, ''), seen = new Map(), dupe = new Set();
+    items.forEach((x) => { const k = tkey(x.title); if (k && seen.has(k)) { dupe.add(x.id); dupe.add(seen.get(k)); } else seen.set(k, x.id); });
+    $('mx-list').innerHTML = items.map((x, i) => `<li data-id="${x.id}" draggable="true"${dupe.has(x.id) ? ' class="dupe"' : ''}><span class="mx-grip" title="Drag to move" aria-hidden="true">${ic('grip')}</span><span class="mx-at">${clock(st[i])}</span><input class="mx-title" data-mx-title="${x.id}" value="${esc(x.title)}" aria-label="Song title" title="Click to rename"><span class="mx-dur muted">${dupe.has(x.id) ? '<b class="mx-dupetag" title="Another song in the list has the same title">Duplicate?</b> ' : ''}${x.dur ? clock(x.exact || x.dur) : '…'}</span>
       <button type="button" class="ly-n" data-mx-up="${x.id}" aria-label="Move up"${i ? '' : ' disabled'}>${ic('up')}</button><button type="button" class="ly-n" data-mx-down="${x.id}" aria-label="Move down"${i + 1 < items.length ? '' : ' disabled'}>${ic('down')}</button><button type="button" class="ly-n" data-mx-del="${x.id}" aria-label="Remove">${ic('x')}</button></li>`).join('');
     chapters();
   }
@@ -3330,6 +3336,8 @@ this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
     else if (t.dataset.mxDel) { items = items.filter((x) => x.id !== +t.dataset.mxDel); draw(); }
     else if (t.dataset.mx === 'sort') { items.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' })); items.forEach((x) => { x.exact = null; x.start = null; }); draw(); }
     else if (t.dataset.mx === 'shuffle') { for (let i = items.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [items[i], items[j]] = [items[j], items[i]]; } items.forEach((x) => { x.exact = null; x.start = null; }); draw(); }
+    else if (t.dataset.mx === 'dupe-add') { const f = lastSkipped; $('mx-dupe').hidden = true; add(f, true); }
+    else if (t.dataset.mx === 'dupe-ok') $('mx-dupe').hidden = true;
     else if (t.dataset.mx === 'clear') { items = []; $('mx-out').innerHTML = ''; draw(); }
     else if ('mxCopyfx' in t.dataset) navigator.clipboard?.writeText(fxLines).then(() => { t.textContent = 'Copied'; setTimeout(() => { t.textContent = 'Copy chapters'; }, 1500); });
     else if (t.dataset.mx === 'copy') navigator.clipboard?.writeText($('mx-ch').value).then(() => { t.textContent = 'Copied'; setTimeout(() => { t.textContent = 'Copy'; }, 1500); });
