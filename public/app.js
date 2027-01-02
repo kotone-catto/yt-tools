@@ -3186,7 +3186,7 @@ for(let n=0;n<o[0].length;n++){for(let c=0;c<o.length;c++)this.b[c][this.w]=(i[c
 if(Math.abs(r-1)<1e-3){for(let c=0;c<o.length;c++)o[c][n]=(i[c]||i[0])[n]}else{this.ph=(this.ph+(1-r)/W+1)%1;const p1=this.ph,p2=(p1+.5)%1,g1=Math.sin(Math.PI*p1)**2,g2=Math.sin(Math.PI*p2)**2;
 for(let c=0;c<o.length;c++){const b=this.b[c],rd=(d)=>{let x=this.w-d;x=((x%S)+S)%S;const a=Math.floor(x),f=x-a;return b[a]*(1-f)+b[(a+1)%S]*f};o[c][n]=rd(p1*W+2)*g1+rd(p2*W+2)*g2}}
 this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
-  let pv = null, pvItem = null, lastMix = null;
+  let pv = null, pvItem = null, lastMix = null, fxLines = '';
   async function previewGraph() {
     if (pv) return pv;
     const ctx = new (window.AudioContext || window.webkitAudioContext)(), el = new Audio(); el.crossOrigin = 'anonymous';
@@ -3324,7 +3324,7 @@ this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
     else if (t.dataset.mx === 'sort') { items.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' })); items.forEach((x) => { x.exact = null; }); draw(); }
     else if (t.dataset.mx === 'shuffle') { for (let i = items.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [items[i], items[j]] = [items[j], items[i]]; } items.forEach((x) => { x.exact = null; }); draw(); }
     else if (t.dataset.mx === 'clear') { items = []; $('mx-out').innerHTML = ''; draw(); }
-    else if ('mxCopyfx' in t.dataset) { const ta = t.closest('#mx-out-fx').querySelector('.mx-chfx'); navigator.clipboard?.writeText(ta.value).then(() => { t.textContent = 'Copied'; setTimeout(() => { t.textContent = 'Copy'; }, 1500); }); }
+    else if ('mxCopyfx' in t.dataset) navigator.clipboard?.writeText(fxLines).then(() => { t.textContent = 'Copied'; setTimeout(() => { t.textContent = 'Copy chapters'; }, 1500); });
     else if (t.dataset.mx === 'copy') navigator.clipboard?.writeText($('mx-ch').value).then(() => { t.textContent = 'Copied'; setTimeout(() => { t.textContent = 'Copy'; }, 1500); });
   });
   $('kit-mix').addEventListener('input', (e) => { if (e.target.id === 'mx-goal-own') return chapters(); const id = e.target.dataset?.mxTitle; if (id) { const x = items.find((y) => y.id === +id); if (x) { x.title = e.target.value; chapters(); } } });
@@ -3401,7 +3401,7 @@ this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
       <audio controls preload="metadata" src="${URL.createObjectURL(res.mp3 || res.wav)}" class="mx-player"></audio>
       <div class="mx-dls">${res.mp3 ? link(res.mp3, 'mp3', 'MP3 · 320 kbps') : ''}${res.wav ? link(res.wav, 'wav', `WAV · ${o.bits}-bit`) : ''}${items.length > 1 ? `<a class="btn-dl ghost" href="${URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/plain' }))}" download="${esc(base)} - chapters.txt">Download chapters (.txt)</a>` : ''}</div>`;
     if (!fx) $('mx-list').querySelectorAll('.mx-at').forEach((el, i) => { if (items[i]?.exact) el.textContent = clock(items[i].start); });
-    if (fx && items.length > 1) out.insertAdjacentHTML('beforeend', `<div class="copyrow"><h3>Chapters for the ${esc(fxLabel(o) || 'new')} version</h3><button type="button" class="copy" data-mx-copyfx>Copy</button></div><textarea class="mx-chfx" rows="6" readonly>${esc(lines.join('\n'))}</textarea><p class="muted mx-chnote">These times match this version (it plays at ${o.speed.toFixed(2)}× speed).</p>`);
+    if (fx && items.length > 1) { fxLines = lines.join('\n'); out.querySelector('.mx-dls').insertAdjacentHTML('beforeend', '<button type="button" class="ghost mx-copyfx" data-mx-copyfx>Copy chapters</button>'); out.insertAdjacentHTML('beforeend', `<p class="muted mx-chnote">The chapters are updated for this version (it plays at ${o.speed.toFixed(2)}× speed).</p>`); }
     if (!fx) $('mx-chnote').textContent = 'Exact times from the finished mix. Paste these into your video’s description.';
     if (!fx) { lastMix = res.mp3 || res.wav; $('mx-sound').hidden = false; previewSong({ title: items.length === 1 ? items[0].title : 'your mix', file: lastMix }); $('mx-out-fx').innerHTML = ''; }
   }
