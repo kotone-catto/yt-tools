@@ -3292,7 +3292,9 @@ this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
     if (!busy && lastMix && !items.every((x) => x.exact)) { $('mx-sound').hidden = true; lastMix = null; previewSong(null); }
     $('mx-count').textContent = `${items.length} song${items.length === 1 ? '' : 's'} · click a title to rename it`;
     const st = starts(true), tkey = (t) => fold(t).replace(/[^\p{L}\p{N}]+/gu, ''), seen = new Map(), dupe = new Set();
-    items.forEach((x) => { const k = tkey(x.title); if (k && seen.has(k)) { dupe.add(x.id); dupe.add(seen.get(k)); } else seen.set(k, x.id); });
+    // a likely duplicate: the whole "Artist - Title" matches AND the length is within 5 s (other songs by the same artist, or a
+    // remix / live / extended version with the same name but another length, are not flagged)
+    items.forEach((x) => { const k = tkey(x.title); if (!k) return; const prev = (seen.get(k) || []).filter((y) => !x.dur || !y.dur || Math.abs(x.dur - y.dur) <= 5); prev.forEach((y) => { dupe.add(x.id); dupe.add(y.id); }); seen.set(k, [...(seen.get(k) || []), x]); });
     $('mx-list').innerHTML = items.map((x, i) => `<li data-id="${x.id}" draggable="true"${dupe.has(x.id) ? ' class="dupe"' : ''}><span class="mx-grip" title="Drag to move" aria-hidden="true">${ic('grip')}</span><span class="mx-at">${clock(st[i])}</span><input class="mx-title" data-mx-title="${x.id}" value="${esc(x.title)}" aria-label="Song title" title="Click to rename"><span class="mx-dur muted">${dupe.has(x.id) ? '<b class="mx-dupetag" title="Another song in the list has the same title">Duplicate?</b> ' : ''}${x.dur ? clock(x.exact || x.dur) : '…'}</span>
       <button type="button" class="ly-n" data-mx-up="${x.id}" aria-label="Move up"${i ? '' : ' disabled'}>${ic('up')}</button><button type="button" class="ly-n" data-mx-down="${x.id}" aria-label="Move down"${i + 1 < items.length ? '' : ' disabled'}>${ic('down')}</button><button type="button" class="ly-n" data-mx-del="${x.id}" aria-label="Remove">${ic('x')}</button></li>`).join('');
     chapters();
