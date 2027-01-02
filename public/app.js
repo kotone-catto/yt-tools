@@ -3131,8 +3131,8 @@ route();
     return { xf, gap: xf || items.length < 2 ? 0 : +$('mx-gap').value, trim: $('mx-trim').checked, level: $('mx-level').checked, fmt: $('mx-fmt').value, bits: +$('mx-bits').value, rate: +$('mx-rate').value,
       speed, pitch, vol: withFx ? +$('mx-vol').value : 50, verb: withFx && snd.verb ? 0.32 : 0, bass: withFx && snd.bass ? 8 : 0, d8: withFx && snd.d8, muffle: withFx && snd.muffle, fade: withFx && snd.fade };
   }
-  const fxOn = (o) => o.speed !== 1 || o.pitch !== 1 || o.bass || o.d8 || o.verb || o.muffle;
-  const fxLabel = (o) => [o.speed > 1 && o.pitch > 1 ? 'Nightcore' : o.speed < 1 && o.pitch < 1 ? 'Slowed' : o.speed !== 1 ? (o.speed > 1 ? 'Sped Up' : 'Slowed') : o.pitch !== 1 ? (o.pitch > 1 ? 'Pitched Up' : 'Pitched Down') : '', o.verb && o.speed < 1 ? '+ Reverb' : o.verb ? 'Reverb' : '', o.bass ? 'Bass Boosted' : '', o.d8 ? '8D' : '', o.muffle ? 'Muffled' : ''].filter(Boolean).join(' ').replace(/^\+ /, '');
+  const fxOn = (o) => o.speed !== 1 || o.pitch !== 1 || o.bass || o.d8 || o.verb || o.muffle || o.fade || o.vol !== 50;
+  const fxLabel = (o) => [o.speed > 1 && o.pitch > 1 ? 'Nightcore' : o.speed < 1 && o.pitch < 1 ? 'Slowed' : o.speed !== 1 ? (o.speed > 1 ? 'Sped Up' : 'Slowed') : o.pitch !== 1 ? (o.pitch > 1 ? 'Pitched Up' : 'Pitched Down') : '', o.verb && o.speed < 1 ? '+ Reverb' : o.verb ? 'Reverb' : '', o.bass ? 'Bass Boosted' : '', o.d8 ? '8D' : '', o.muffle ? 'Muffled' : '', o.fade ? 'Faded' : '', o.vol > 50 ? 'Louder' : o.vol < 50 ? 'Quieter' : ''].filter(Boolean).join(' ').replace(/^\+ /, '');
   // Time-stretch (WSOLA): a new length without changing pitch. Overlapping slices of the song are laid down at the new pace,
   // each nudged to where it lines up best with the last, so the sound stays smooth.
   function stretch(L, R, f) {
@@ -3220,10 +3220,14 @@ this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
     if (pv) { pv.el.pause(); $('mx-play').innerHTML = ic('play'); if (pv.url) URL.revokeObjectURL(pv.url); pv.url = null; }
   }
   $('mx-play').addEventListener('click', async () => {
-    const g = await previewGraph(); if (g.ctx.state === 'suspended') await g.ctx.resume();
+    const g = await previewGraph(); if (g.ctx.state === 'suspended') g.ctx.resume().catch(() => {}); // don't wait on it: with no sound device it never finishes
     if (!pvItem) { if (!lastMix) return; previewSong({ title: 'your mix', file: lastMix }); }
     if (!g.url) { g.url = URL.createObjectURL(pvItem.file); g.el.src = g.url; }
-    if (g.el.paused) { previewApply(); await g.el.play(); $('mx-play').innerHTML = ic('pause'); } else { g.el.pause(); $('mx-play').innerHTML = ic('play'); }
+    if (g.el.paused) {
+      previewApply();
+      try { await g.el.play(); $('mx-play').innerHTML = ic('pause'); }
+      catch { $('mx-prevname').textContent = 'The browser didn’t allow playback. Click Play again, or check that sound is on.'; }
+    } else { g.el.pause(); $('mx-play').innerHTML = ic('play'); }
   });
   const showSound = () => {
     const sp = +$('mx-speed').value; if (snd.lock) $('mx-pitch').value = String(sp);
@@ -3233,7 +3237,7 @@ this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
     $('mx-soundnote').textContent = snd.lock ? 'Locked: speed and pitch move together (the classic Nightcore / slowed sound). Unlock the lock to change one without the other.' : 'Unlocked: speed changes keep the pitch, and pitch changes keep the speed.';
     previewApply(); soundButton();
   };
-  function soundButton() { const o = opts(true), b = $('mx-make-fx'); b.disabled = busy || !fxOn(o) && !o.fade && o.vol === 50; b.textContent = b.disabled ? 'Pick a sound first' : `Make the ${fxLabel(o) || 'new'} version`; }
+  function soundButton() { const o = opts(true), b = $('mx-make-fx'); b.disabled = busy || !fxOn(o); b.textContent = b.disabled ? 'Pick a sound first' : `Make the ${fxLabel(o) || 'new'} version`; }
   const markPreset = (k) => document.querySelectorAll('[data-mxp]').forEach((x) => x.classList.toggle('on', x.dataset.mxp === k));
   $('mx-sound').addEventListener('input', (e) => { markPreset(null); if (e.target.id === 'mx-pitch' && snd.lock) { $('mx-speed').value = e.target.value; } showSound(); });
   $('mx-sound').addEventListener('click', (e) => {
@@ -3257,7 +3261,8 @@ this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
     const single = items.length === 1; $('mx-chbox').hidden = single; $('mx-make').textContent = single ? 'Make the file' : 'Make the mix';
     $('mx-xf').closest('label').hidden = single; $('mx-gap-wrap').hidden = single || o.xf !== 0 || $('mx-xf').value !== '0';
     $('mx-name').placeholder = single ? `${items[0].title}${fxOn(o) ? ` (${fxLabel(o)})` : ''}` : 'e.g. Late night study mix';
-    const lines = items.map((x, i) => `${clock(st[i])} ${x.title}`);
+    const made = items.length && items.every((x) => x.exact && x.start != null);
+    const lines = items.map((x, i) => `${clock(made ? x.start : st[i])} ${x.title}`); // after a mix: the exact times from the file
     const exact = items.length && items.every((x) => x.exact);
     const notes = [];
     if (items.length < 3) notes.push('YouTube needs at least 3 chapters.');
@@ -3286,7 +3291,7 @@ this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
       <button type="button" class="ly-n" data-mx-up="${x.id}" aria-label="Move up"${i ? '' : ' disabled'}>${ic('up')}</button><button type="button" class="ly-n" data-mx-down="${x.id}" aria-label="Move down"${i + 1 < items.length ? '' : ' disabled'}>${ic('down')}</button><button type="button" class="ly-n" data-mx-del="${x.id}" aria-label="Remove">${ic('x')}</button></li>`).join('');
     chapters();
   }
-  const move = (id, by) => { const i = items.findIndex((x) => x.id === id), j = i + by; if (i < 0 || j < 0 || j >= items.length) return; [items[i], items[j]] = [items[j], items[i]]; items.forEach((x) => { x.exact = null; }); draw(); };
+  const move = (id, by) => { const i = items.findIndex((x) => x.id === id), j = i + by; if (i < 0 || j < 0 || j >= items.length) return; [items[i], items[j]] = [items[j], items[i]]; items.forEach((x) => { x.exact = null; x.start = null; }); draw(); };
   // drag a song to a new place in the list
   let dragId = null; const list = $('mx-list');
   list.addEventListener('dragstart', (e) => { const li = e.target.closest('li'); if (!li || busy || e.target.closest('input')) { e.preventDefault(); return; } dragId = +li.dataset.id; li.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(dragId)); });
@@ -3296,7 +3301,7 @@ this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
     const li = e.target.closest('li'), from = items.findIndex((x) => x.id === dragId);
     if (li && from >= 0 && +li.dataset.id !== dragId) {
       const [it] = items.splice(from, 1); let to = items.findIndex((x) => x.id === +li.dataset.id); const r = li.getBoundingClientRect(); if (e.clientY >= r.top + r.height / 2) to++;
-      items.splice(to, 0, it); items.forEach((x) => { x.exact = null; });
+      items.splice(to, 0, it); items.forEach((x) => { x.exact = null; x.start = null; });
     }
     dragId = null; draw();
   });
@@ -3323,8 +3328,8 @@ this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
     const t = e.target.closest('button'); if (!t) return;
     if (t.dataset.mxUp) move(+t.dataset.mxUp, -1); else if (t.dataset.mxDown) move(+t.dataset.mxDown, 1);
     else if (t.dataset.mxDel) { items = items.filter((x) => x.id !== +t.dataset.mxDel); draw(); }
-    else if (t.dataset.mx === 'sort') { items.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' })); items.forEach((x) => { x.exact = null; }); draw(); }
-    else if (t.dataset.mx === 'shuffle') { for (let i = items.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [items[i], items[j]] = [items[j], items[i]]; } items.forEach((x) => { x.exact = null; }); draw(); }
+    else if (t.dataset.mx === 'sort') { items.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' })); items.forEach((x) => { x.exact = null; x.start = null; }); draw(); }
+    else if (t.dataset.mx === 'shuffle') { for (let i = items.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [items[i], items[j]] = [items[j], items[i]]; } items.forEach((x) => { x.exact = null; x.start = null; }); draw(); }
     else if (t.dataset.mx === 'clear') { items = []; $('mx-out').innerHTML = ''; draw(); }
     else if ('mxCopyfx' in t.dataset) navigator.clipboard?.writeText(fxLines).then(() => { t.textContent = 'Copied'; setTimeout(() => { t.textContent = 'Copy chapters'; }, 1500); });
     else if (t.dataset.mx === 'copy') navigator.clipboard?.writeText($('mx-ch').value).then(() => { t.textContent = 'Copied'; setTimeout(() => { t.textContent = 'Copy'; }, 1500); });
@@ -3333,7 +3338,7 @@ this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
   $('kit-mix').addEventListener('change', (e) => {
     if (e.target.id === 'mx-xf') $('mx-gap-wrap').hidden = e.target.value !== '0';
     if (e.target.id === 'mx-fmt') $('mx-bits-wrap').hidden = e.target.value === 'mp3';
-    if (/^mx-(xf|gap|trim|level|rate|speed|bass|8d|verb)$/.test(e.target.id)) items.forEach((x) => { x.exact = null; });
+    if (/^mx-(xf|gap|trim|level|rate|speed|bass|8d|verb)$/.test(e.target.id)) items.forEach((x) => { x.exact = null; x.start = null; });
     if (e.target.id === 'mx-goal-own') chapters();
     if (/^mx-/.test(e.target.id)) draw();
   });
@@ -3354,14 +3359,15 @@ this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
     const ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: o.rate });
     let tail = null, pos = 0; const t0 = Date.now(); let failed = [];
     const status = (i, what) => { out.innerHTML = `<p class="muted">${what} · song ${i + 1} of ${items.length}</p><div class="gbar"><i style="width:${(i / items.length) * 100}%"></i></div>`; };
-    const sendAll = async (L, R) => { for (let i = 0; i < L.length; i += 1 << 20) { const a = L.slice(i, i + (1 << 20)), b = R.slice(i, i + (1 << 20)); pos += a.length; await send(a, b); } };
+    // keep a few chunks ahead of the encoder, so reading the next song overlaps with encoding this one
+    const inflight = []; const sendAll = async (L, R) => { for (let i = 0; i < L.length; i += 1 << 20) { const a = L.slice(i, i + (1 << 20)), b = R.slice(i, i + (1 << 20)); pos += a.length; inflight.push(send(a, b)); if (inflight.length >= 4) await inflight.shift(); } };
     for (let i = 0; i < items.length; i++) {
       const x = items[i]; status(i, `Mixing “${esc(x.title)}”`);
       let buf; try { buf = await ctx.decodeAudioData(await x.file.arrayBuffer()); } catch { failed.push(x.title); x.exact = 0; continue; }
       let L = buf.getChannelData(0), R = buf.numberOfChannels > 1 ? buf.getChannelData(1) : buf.getChannelData(0);
       // trim silence (below about -50 dB) at both ends, keeping a short breath
       if (o.trim) { const th = 0.003; let a = 0, z = L.length - 1; while (a < z && Math.abs(L[a]) < th && Math.abs(R[a]) < th) a++; while (z > a && Math.abs(L[z]) < th && Math.abs(R[z]) < th) z--; a = Math.max(0, a - Math.round(0.05 * o.rate)); z = Math.min(L.length, z + Math.round(0.3 * o.rate)); L = L.subarray(a, z); R = R.subarray(a, z); }
-      if (fxOn(o)) [L, R] = await applyFx(L, R, o.rate, o);
+      if (o.speed !== 1 || o.pitch !== 1 || o.bass || o.d8 || o.verb || o.muffle) [L, R] = await applyFx(L, R, o.rate, o);
       // even out loudness: bring each song's average level to the same target, never clipping
       let g = 1;
       if (o.level) { let e2 = 0, n = 0, pk = 0; for (let k = 0; k < L.length; k += 4) { const v = (Math.abs(L[k]) + Math.abs(R[k])) / 2; if (v > 0.01) { e2 += v * v; n++; } pk = Math.max(pk, Math.abs(L[k]), Math.abs(R[k])); } const rms = n ? Math.sqrt(e2 / n) : 0; if (rms > 0) g = Math.min(4, Math.max(0.25, 0.2 / rms)); if (pk * g > 0.98) g = 0.98 / Math.max(pk, 1e-6); }
@@ -3390,7 +3396,7 @@ this.w=(this.w+1)%S}return true}}registerProcessor('mx-ps',PS)`;
       if (fx) { x.fxStart = startAt / o.rate; x.fxOk = true; } else { x.start = startAt / o.rate; x.exact = len / o.rate; } // the two versions keep their own times
     }
     if (tail) await sendAll(tail[0], tail[1]);
-    ctx.close?.();
+    await Promise.all(inflight); ctx.close?.();
     status(items.length - 1, o.fmt === 'wav' ? 'Finishing the WAV file' : 'Finishing the MP3 (the encoder catches up)');
     const res = await new Promise((r) => { worker.onmessage = (e) => { if (e.data.type === 'result') r(e.data); else if (e.data.type === 'done') { waiting.get(e.data.id)?.(); waiting.delete(e.data.id); } }; worker.postMessage({ type: 'end' }); });
     worker.terminate();
